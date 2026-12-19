@@ -190,7 +190,34 @@ def test_ui_heatmap_toggle_and_render(headless_app: SeaBattleApp) -> None:
     assert app.current_bot_heatmap() is None
 
     app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
+    assert not app.show_heatmap
+    assert app.current_bot_heatmap() is None
+
+    enemy_board = app.engine.board_for(PlayerId.PLAYER_TWO)
+    miss_coord = next(
+        Coord(r, c)
+        for r in range(10)
+        for c in range(10)
+        if enemy_board.ship_at(Coord(r, c)) is None
+    )
+    app.fire_player_shot(miss_coord)
+    app.update(2.0)
+
+    while app.engine.current_turn is PlayerId.PLAYER_TWO and app.engine.phase is GamePhase.PLAYING:
+        app.update(2.0)
+
+    for ship in list(enemy_board.ships):
+        for cell in ship.cells:
+            if app.engine.phase is GamePhase.FINISHED:
+                break
+            app.fire_player_shot(cell)
+
+    assert app.engine.phase is GamePhase.FINISHED
+    assert not app.review_active
+    assert app.enter_review()
+    assert app.review_active
     assert app.show_heatmap
+    assert app.review_step == 0
 
     heatmap = app.current_bot_heatmap()
     assert heatmap is not None
@@ -198,18 +225,27 @@ def test_ui_heatmap_toggle_and_render(headless_app: SeaBattleApp) -> None:
     assert any(val > 0.0 for row in heatmap for val in row)
     app.render()
 
-    player_board = app.engine.board_for(PlayerId.PLAYER_ONE)
-    ship_cell = next(s.cells[0] for s in player_board.ships if s.length >= 2)
-    player_board.receive_shot(ship_cell)
-    app.refresh_heatmaps()
-    updated = app.current_bot_heatmap()
-    assert updated is not None
-    assert updated[ship_cell.row][ship_cell.col] == 0.0
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT))
+    assert app.review_step == 1
+    app.render()
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_END))
+    assert app.review_step == len(app.engine.history)
+    app.render()
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_LEFT))
+    assert app.review_step == len(app.engine.history) - 1
     app.render()
 
     app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
     assert not app.show_heatmap
     assert app.current_bot_heatmap() is None
+    app.render()
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
+    assert app.show_heatmap
+    assert app.current_bot_heatmap() is not None
+    app.render()
 
 
 def test_ui_arena_mode_duel_controls_and_heatmaps(headless_app: SeaBattleApp) -> None:

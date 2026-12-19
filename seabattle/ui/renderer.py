@@ -107,18 +107,30 @@ class NotebookRenderer:
         last_player_shot: Coord | None,
         last_bot_shot: Coord | None,
         bot_thinking: bool,
+        review_active: bool = False,
+        review_step: int = 0,
+        review_total: int = 0,
+        review_boards: tuple[Board, Board] | None = None,
+        review_caption: str = "",
+        review_buttons: list[InkButton] | None = None,
     ) -> None:
         surface.blit(self._spread, (0, 0))
 
-        player_board = engine.board_for(PlayerId.PLAYER_ONE)
-        enemy_board = engine.board_for(PlayerId.PLAYER_TWO)
-        reveal_enemy = engine.phase is GamePhase.FINISHED
+        in_review = review_active and review_boards is not None
+        player_board = review_boards[0] if in_review else engine.board_for(PlayerId.PLAYER_ONE)
+        enemy_board = review_boards[1] if in_review else engine.board_for(PlayerId.PLAYER_TWO)
+        reveal_enemy = in_review or engine.phase is GamePhase.FINISHED
 
         left_title = self.fonts.heading.render("Your board", True, Palette.INK_DARK)
         surface.blit(left_title, (PLAYER_GRID_RECT.left, 58))
         sketch_underline(surface, PLAYER_GRID_RECT.left, PLAYER_GRID_RECT.left + left_title.get_width() + 8, 97, Palette.INK_BLUE, seed=31, double=True)
 
-        status_text, status_color, status_fill = self._status_badge(engine, bot_thinking, effects.pulse_time)
+        if in_review:
+            status_text = f"Review  {review_step} / {review_total}"
+            status_color = Palette.INK_DARK
+            status_fill = Palette.STICKY_YELLOW
+        else:
+            status_text, status_color, status_fill = self._status_badge(engine, bot_thinking, effects.pulse_time)
         self._draw_status_badge(surface, PLAYER_GRID_RECT.right - 220, 62, 220, status_text, status_color, status_fill)
 
         right_title = self.fonts.heading.render("Opponent", True, Palette.INK_DARK)
@@ -135,18 +147,18 @@ class NotebookRenderer:
             grid_rect=PLAYER_GRID_RECT,
             board=player_board,
             reveal_ships=True,
-            is_setup=engine.phase is GamePhase.SETUP,
+            is_setup=(not in_review and engine.phase is GamePhase.SETUP),
             selected_length=selected_length,
             placement_direction=placement_direction,
-            hover_coord=player_hover if engine.phase is GamePhase.SETUP else None,
+            hover_coord=player_hover if (not in_review and engine.phase is GamePhase.SETUP) else None,
             can_fire=False,
             last_shot=last_bot_shot,
             effects=effects,
             board_seed=100,
-            heatmap=heatmap if engine.phase is not GamePhase.SETUP else None,
+            heatmap=heatmap if in_review else None,
         )
 
-        can_fire = engine.phase is GamePhase.PLAYING and engine.current_turn is PlayerId.PLAYER_ONE
+        can_fire = (not in_review) and engine.phase is GamePhase.PLAYING and engine.current_turn is PlayerId.PLAYER_ONE
         self._draw_board(
             surface=surface,
             grid_rect=ENEMY_GRID_RECT,
@@ -164,8 +176,25 @@ class NotebookRenderer:
             heatmap=None,
         )
 
-        self._draw_left_footer(surface, engine, setup_buttons, heatmap_button, mouse_pos)
-        self._draw_right_footer(surface, engine, start_button, finish_buttons, mouse_pos)
+        self._draw_left_footer(
+            surface,
+            engine,
+            player_board,
+            setup_buttons,
+            heatmap_button,
+            mouse_pos,
+            show_heatmap_button=in_review,
+        )
+        self._draw_right_footer(
+            surface,
+            engine,
+            start_button,
+            finish_buttons,
+            mouse_pos,
+            review_active=in_review,
+            review_caption=review_caption,
+            review_buttons=review_buttons or [],
+        )
         effects.draw(surface)
 
     def draw_arena(
@@ -467,20 +496,23 @@ class NotebookRenderer:
         self,
         surface: pygame.Surface,
         engine: GameEngine,
+        player_board: Board,
         setup_buttons: list[InkButton],
         heatmap_button: InkButton,
         mouse_pos: tuple[int, int],
+        *,
+        show_heatmap_button: bool = False,
     ) -> None:
-        if engine.phase is GamePhase.SETUP:
+        if engine.phase is GamePhase.SETUP and not show_heatmap_button:
             for button in setup_buttons:
                 button.draw(surface, self.fonts.body_bold, self.fonts.tiny, button.contains(mouse_pos))
             return
 
-        player_board = engine.board_for(PlayerId.PLAYER_ONE)
         self._draw_ship_strip(surface, PLAYER_GRID_RECT.left, 658, player_board, seed_base=500)
         stat = self.fonts.body.render(f"Bot shots: {player_board.fired_shots_count}", True, Palette.INK_DARK)
         surface.blit(stat, (PLAYER_GRID_RECT.left, 746))
-        heatmap_button.draw(surface, self.fonts.small, self.fonts.tiny, heatmap_button.contains(mouse_pos))
+        if show_heatmap_button:
+            heatmap_button.draw(surface, self.fonts.small, self.fonts.tiny, heatmap_button.contains(mouse_pos))
 
     def _draw_right_footer(
         self,
@@ -489,7 +521,20 @@ class NotebookRenderer:
         start_button: InkButton,
         finish_buttons: list[InkButton],
         mouse_pos: tuple[int, int],
+        *,
+        review_active: bool = False,
+        review_caption: str = "",
+        review_buttons: list[InkButton] | None = None,
     ) -> None:
+        if review_active:
+            cap_surf = self.fonts.body_bold.render(review_caption, True, Palette.INK_DARK)
+            surface.blit(cap_surf, (ENEMY_GRID_RECT.left, 654))
+            hint = self.fonts.small.render("Use Left / Right arrows to step through the match", True, Palette.PENCIL)
+            surface.blit(hint, (ENEMY_GRID_RECT.left, 688))
+            for button in review_buttons or []:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+            return
+
         if engine.phase is GamePhase.SETUP:
             tip1 = self.fonts.small.render("Click grid to place  ·  R or right-click rotates (4 ways)", True, Palette.PENCIL)
             tip2 = self.fonts.small.render("Click a placed ship to remove and move it", True, Palette.PENCIL_LIGHT)

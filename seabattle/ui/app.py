@@ -11,6 +11,7 @@ import pygame
 
 from seabattle.ai import BotDifficulty, BotStrategy, Heatmap, create_bot, place_fleet_tactically
 from seabattle.core import (
+    Board,
     Coord,
     GameEngine,
     GamePhase,
@@ -98,6 +99,12 @@ class SeaBattleApp:
             PlayerId.PLAYER_TWO: None,
         }
 
+        self.review_active = False
+        self.review_step = 0
+        self._review_heatmaps: list[Heatmap] = []
+        self._review_cache_step = -1
+        self._review_cached_boards: tuple[Board, Board, Coord | None, Coord | None] | None = None
+
         self.arena_diff_one = BotDifficulty.CLASSIC_V1
         self.arena_diff_two = BotDifficulty.HARD
         self.arena_bot_one: BotStrategy = create_bot(self.arena_diff_one)
@@ -179,17 +186,35 @@ class SeaBattleApp:
             highlight=Palette.STICKY_GREEN,
             seed=89,
         )
+        self._review_enter_button = InkButton(
+            pygame.Rect(800, 724, 152, 48),
+            "Review",
+            highlight=Palette.STICKY_YELLOW,
+            seed=90,
+        )
         self._again_button = InkButton(
-            pygame.Rect(800, 724, 176, 48),
+            pygame.Rect(966, 724, 174, 48),
             "Play again",
             highlight=Palette.STICKY_GREEN,
             seed=91,
         )
         self._finish_menu_button = InkButton(
-            pygame.Rect(994, 724, 130, 48),
+            pygame.Rect(1154, 724, 126, 48),
             "Menu",
             seed=92,
         )
+
+        self._review_first_button = InkButton(pygame.Rect(800, 724, 52, 48), "|<", seed=191)
+        self._review_prev_button = InkButton(pygame.Rect(860, 724, 56, 48), "<", seed=192)
+        self._review_next_button = InkButton(pygame.Rect(924, 724, 56, 48), ">", seed=193)
+        self._review_last_button = InkButton(pygame.Rect(988, 724, 52, 48), ">|", seed=194)
+        self._review_again_button = InkButton(
+            pygame.Rect(1054, 724, 130, 48),
+            "Play again",
+            highlight=Palette.STICKY_GREEN,
+            seed=195,
+        )
+        self._review_menu_button = InkButton(pygame.Rect(1192, 724, 88, 48), "Menu", seed=196)
 
         self._heatmap_button = InkButton(
             pygame.Rect(472, 738, 168, 40),
@@ -321,43 +346,117 @@ class SeaBattleApp:
         self.sound.play("click")
         return self.placement_direction
 
+    def _clear_review(self) -> None:
+        self.review_active = False
+        self.review_step = 0
+        self._review_heatmaps = []
+        self._review_cache_step = -1
+        self._review_cached_boards = None
+
+    def _record_review_heatmap(self) -> None:
+        self._review_heatmaps.append(
+            self.bot.compute_heatmap(self.engine.opponent_view(PlayerId.PLAYER_TWO))
+        )
+
+    def enter_review(self) -> bool:
+        if self.screen_mode is not ScreenMode.GAME or self.engine.phase is not GamePhase.FINISHED:
+            return False
+        self.review_active = True
+        self.show_heatmap = True
+        self.review_step = 0
+        self._review_cache_step = -1
+        self._review_cached_boards = None
+        self.effects.clear()
+        self.sound.play("click")
+        return True
+
+    def set_review_step(self, step: int) -> int:
+        total = len(self.engine.history)
+        clamped = max(0, min(total, step))
+        if clamped != self.review_step:
+            self.review_step = clamped
+            self._review_cache_step = -1
+            self.effects.clear()
+            self.sound.play("click")
+        return self.review_step
+
+    def step_review(self, delta: int) -> int:
+        return self.set_review_step(self.review_step + delta)
+
+    def _get_review_snapshot(self) -> tuple[Board, Board, Coord | None, Coord | None]:
+        if self._review_cache_step == self.review_step and self._review_cached_boards is not None:
+            return self._review_cached_boards
+
+        p1 = Board(self.engine.size, self.engine.fleet_spec, auto_reveal_perimeter=False)
+        p2 = Board(self.engine.size, self.engine.fleet_spec, auto_reveal_perimeter=False)
+        for ship in self.engine.board_for(PlayerId.PLAYER_ONE).ships:
+            p1.place_ship(ship.length, ship.origin, ship.orientation)
+        for ship in self.engine.board_for(PlayerId.PLAYER_TWO).ships:
+            p2.place_ship(ship.length, ship.origin, ship.orientation)
+
+        last_p: Coord | None = None
+        last_b: Coord | None = None
+        for record in self.engine.history[: self.review_step]:
+            if record.shooter is PlayerId.PLAYER_ONE:
+                p2.receive_shot(record.coord)
+                last_p = record.coord
+            else:
+                p1.receive_shot(record.coord)
+                last_b = record.coord
+
+        self._review_cache_step = self.review_step
+        self._review_cached_boards = (p1, p2, last_p, last_b)
+        return self._review_cached_boards
+
+    def _review_caption(self) -> str:
+        if self.review_step == 0:
+            return "Start of match"
+        rec = self.engine.history[self.review_step - 1]
+        who = "You" if rec.shooter is PlayerId.PLAYER_ONE else "Bot"
+        if rec.outcome is ShotOutcome.SUNK:
+            outcome = f"sunk {rec.sunk_ship.length}-deck" if rec.sunk_ship is not None else "sunk"
+        elif rec.outcome is ShotOutcome.HIT:
+            outcome = "hit"
+        else:
+            outcome = "miss"
+        return f"#{rec.turn}  {who} shot {rec.coord.to_label()} — {outcome}"
+
     def toggle_heatmap(self) -> bool:
+        allowed = self.screen_mode is ScreenMode.ARENA or (
+            self.screen_mode is ScreenMode.GAME and self.review_active
+        )
+        if not allowed:
+            return False
         self.show_heatmap = not self.show_heatmap
         self.refresh_heatmaps()
         self.sound.play("click")
         return self.show_heatmap
 
     def refresh_heatmaps(self) -> None:
-        if not self.show_heatmap:
+        if not self.show_heatmap or self.screen_mode is not ScreenMode.ARENA:
             self._heatmap_cache[PlayerId.PLAYER_ONE] = None
             self._heatmap_cache[PlayerId.PLAYER_TWO] = None
             return
 
-        if self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP:
-            self._heatmap_cache[PlayerId.PLAYER_ONE] = None
-            self._heatmap_cache[PlayerId.PLAYER_TWO] = self.bot.compute_heatmap(
-                self.engine.opponent_view(PlayerId.PLAYER_TWO)
-            )
-            return
-
-        if self.screen_mode is ScreenMode.ARENA:
-            self._heatmap_cache[PlayerId.PLAYER_ONE] = self.arena_bot_one.compute_heatmap(
-                self.engine.opponent_view(PlayerId.PLAYER_ONE)
-            )
-            self._heatmap_cache[PlayerId.PLAYER_TWO] = self.arena_bot_two.compute_heatmap(
-                self.engine.opponent_view(PlayerId.PLAYER_TWO)
-            )
-            return
-
-        self._heatmap_cache[PlayerId.PLAYER_ONE] = None
-        self._heatmap_cache[PlayerId.PLAYER_TWO] = None
+        self._heatmap_cache[PlayerId.PLAYER_ONE] = self.arena_bot_one.compute_heatmap(
+            self.engine.opponent_view(PlayerId.PLAYER_ONE)
+        )
+        self._heatmap_cache[PlayerId.PLAYER_TWO] = self.arena_bot_two.compute_heatmap(
+            self.engine.opponent_view(PlayerId.PLAYER_TWO)
+        )
 
     def current_bot_heatmap(self) -> Heatmap | None:
         if not self.show_heatmap:
             return None
-        if self._heatmap_cache[PlayerId.PLAYER_TWO] is None:
-            self.refresh_heatmaps()
-        return self._heatmap_cache[PlayerId.PLAYER_TWO]
+        if self.screen_mode is ScreenMode.GAME:
+            if self.review_active and 0 <= self.review_step < len(self._review_heatmaps):
+                return self._review_heatmaps[self.review_step]
+            return None
+        if self.screen_mode is ScreenMode.ARENA:
+            if self._heatmap_cache[PlayerId.PLAYER_TWO] is None:
+                self.refresh_heatmaps()
+            return self._heatmap_cache[PlayerId.PLAYER_TWO]
+        return None
 
     def set_difficulty(self, difficulty: BotDifficulty) -> bool:
         if self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP:
@@ -372,6 +471,8 @@ class SeaBattleApp:
         self.engine.reset()
         self.bot = create_bot(self.difficulty)
         self.screen_mode = ScreenMode.GAME
+        self.show_heatmap = False
+        self._clear_review()
         self.selected_length = 4
         self.placement_direction = Direction.RIGHT
         self.bot_timer = 0.0
@@ -383,6 +484,7 @@ class SeaBattleApp:
 
     def enter_arena(self, *, reset_score: bool = True) -> None:
         self.screen_mode = ScreenMode.ARENA
+        self._clear_review()
         if reset_score:
             self.arena_wins = [0, 0]
         self.arena_paused = False
@@ -485,6 +587,8 @@ class SeaBattleApp:
         self.engine.reset()
         self.bot.reset()
         self.screen_mode = ScreenMode.MENU
+        self.show_heatmap = False
+        self._clear_review()
         self.bot_timer = 0.0
         self.arena_timer = 0.0
         self.arena_paused = False
@@ -526,6 +630,9 @@ class SeaBattleApp:
         self.bot = create_bot(self.difficulty)
         self.bot.place_fleet(enemy_board)
         self.engine.start_game(starting_player=PlayerId.PLAYER_ONE)
+        self.show_heatmap = False
+        self._clear_review()
+        self._record_review_heatmap()
         self.bot_timer = 0.0
         self.last_player_shot = None
         self.last_bot_shot = None
@@ -551,7 +658,7 @@ class SeaBattleApp:
 
         self.last_player_shot = coord
         self._trigger_shot_feedback(record, ENEMY_GRID_RECT)
-        self.refresh_heatmaps()
+        self._record_review_heatmap()
 
         if self.engine.phase is GamePhase.FINISHED:
             self.sound.play("victory")
@@ -573,7 +680,7 @@ class SeaBattleApp:
 
         self.last_bot_shot = coord
         self._trigger_shot_feedback(record, PLAYER_GRID_RECT)
-        self.refresh_heatmaps()
+        self._record_review_heatmap()
 
         if self.engine.phase is GamePhase.FINISHED:
             self.sound.play("defeat")
@@ -679,11 +786,34 @@ class SeaBattleApp:
                 return True
             return False
 
-        if self._heatmap_button.contains(pos):
-            self.toggle_heatmap()
-            return True
-
         if self.engine.phase is GamePhase.FINISHED:
+            if self.review_active:
+                if self._heatmap_button.contains(pos):
+                    self.toggle_heatmap()
+                    return True
+                if self._review_first_button.contains(pos):
+                    self.set_review_step(0)
+                    return True
+                if self._review_prev_button.contains(pos):
+                    self.step_review(-1)
+                    return True
+                if self._review_next_button.contains(pos):
+                    self.step_review(1)
+                    return True
+                if self._review_last_button.contains(pos):
+                    self.set_review_step(len(self.engine.history))
+                    return True
+                if self._review_again_button.contains(pos):
+                    self.enter_setup()
+                    return True
+                if self._review_menu_button.contains(pos):
+                    self.return_to_menu()
+                    return True
+                return False
+
+            if self._review_enter_button.contains(pos):
+                self.enter_review()
+                return True
             if self._again_button.contains(pos):
                 self.enter_setup()
                 return True
@@ -791,9 +921,17 @@ class SeaBattleApp:
                 self.rotate_placement()
             elif event.key == pygame.K_h:
                 if self.screen_mode is ScreenMode.ARENA or (
-                    self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP
+                    self.screen_mode is ScreenMode.GAME and self.review_active
                 ):
                     self.toggle_heatmap()
+            elif self.screen_mode is ScreenMode.GAME and self.review_active and event.key in (pygame.K_LEFT, pygame.K_a):
+                self.step_review(-1)
+            elif self.screen_mode is ScreenMode.GAME and self.review_active and event.key in (pygame.K_RIGHT, pygame.K_d):
+                self.step_review(1)
+            elif self.screen_mode is ScreenMode.GAME and self.review_active and event.key == pygame.K_HOME:
+                self.set_review_step(0)
+            elif self.screen_mode is ScreenMode.GAME and self.review_active and event.key == pygame.K_END:
+                self.set_review_step(len(self.engine.history))
             elif event.key == pygame.K_SPACE and self.screen_mode is ScreenMode.ARENA and self.engine.phase is GamePhase.PLAYING:
                 self.toggle_arena_pause()
             elif event.key in (pygame.K_PLUS, pygame.K_EQUALS) and self.screen_mode is ScreenMode.ARENA:
@@ -843,7 +981,9 @@ class SeaBattleApp:
         self._full_button.label = "Window" if self.fullscreen else "Full"
         return [self._menu_button, self._mute_button, self._full_button]
 
-    def _sync_game_buttons(self) -> tuple[list[InkButton], list[InkButton], InkButton, list[InkButton], InkButton]:
+    def _sync_game_buttons(
+        self,
+    ) -> tuple[list[InkButton], list[InkButton], InkButton, list[InkButton], list[InkButton], InkButton]:
         utility_buttons = self._sync_utility_buttons()
         self._rotate_button.direction_icon = self.placement_direction
 
@@ -856,7 +996,13 @@ class SeaBattleApp:
 
         self._start_button.disabled = not self.engine.board_for(PlayerId.PLAYER_ONE).is_fleet_complete
         self._heatmap_button.active = self.show_heatmap
-        self._heatmap_button.label = "Heatmap: ON" if self.show_heatmap else "Bot heatmap [H]"
+        self._heatmap_button.label = "Heatmap: ON" if self.show_heatmap else "Heatmap [H]"
+
+        total = len(self.engine.history)
+        self._review_first_button.disabled = self.review_step <= 0
+        self._review_prev_button.disabled = self.review_step <= 0
+        self._review_next_button.disabled = self.review_step >= total
+        self._review_last_button.disabled = self.review_step >= total
 
         setup_buttons = [
             *self._ship_buttons.values(),
@@ -865,8 +1011,16 @@ class SeaBattleApp:
             self._smart_button,
             self._clear_button,
         ]
-        finish_buttons = [self._again_button, self._finish_menu_button]
-        return utility_buttons, setup_buttons, self._start_button, finish_buttons, self._heatmap_button
+        finish_buttons = [self._review_enter_button, self._again_button, self._finish_menu_button]
+        review_buttons = [
+            self._review_first_button,
+            self._review_prev_button,
+            self._review_next_button,
+            self._review_last_button,
+            self._review_again_button,
+            self._review_menu_button,
+        ]
+        return utility_buttons, setup_buttons, self._start_button, finish_buttons, review_buttons, self._heatmap_button
 
     def _sync_arena_buttons(
         self,
@@ -958,13 +1112,21 @@ class SeaBattleApp:
             )
             shake_x, shake_y = self.effects.shake_offset()
         else:
-            utility, setup_buttons, start_button, finish_buttons, heatmap_button = self._sync_game_buttons()
+            utility, setup_buttons, start_button, finish_buttons, review_buttons, heatmap_button = self._sync_game_buttons()
             player_hover = self.coord_from_pixel(PLAYER_GRID_RECT, self.mouse_pos)
             enemy_hover = self.coord_from_pixel(ENEMY_GRID_RECT, self.mouse_pos)
             bot_thinking = (
                 self.engine.phase is GamePhase.PLAYING
                 and self.engine.current_turn is PlayerId.PLAYER_TWO
             )
+            review_boards: tuple[Board, Board] | None = None
+            last_p = self.last_player_shot
+            last_b = self.last_bot_shot
+            review_caption = ""
+            if self.review_active:
+                snap_p1, snap_p2, last_p, last_b = self._get_review_snapshot()
+                review_boards = (snap_p1, snap_p2)
+                review_caption = self._review_caption()
             self.renderer.draw_game(
                 surface=self.canvas,
                 engine=self.engine,
@@ -976,14 +1138,20 @@ class SeaBattleApp:
                 start_button=start_button,
                 finish_buttons=finish_buttons,
                 heatmap_button=heatmap_button,
-                heatmap=self._heatmap_cache[PlayerId.PLAYER_TWO] if self.show_heatmap else None,
+                heatmap=self.current_bot_heatmap(),
                 selected_length=self.selected_length,
                 placement_direction=self.placement_direction,
                 player_hover=player_hover,
                 enemy_hover=enemy_hover,
-                last_player_shot=self.last_player_shot,
-                last_bot_shot=self.last_bot_shot,
+                last_player_shot=last_p,
+                last_bot_shot=last_b,
                 bot_thinking=bot_thinking,
+                review_active=self.review_active,
+                review_step=self.review_step,
+                review_total=len(self.engine.history),
+                review_boards=review_boards,
+                review_caption=review_caption,
+                review_buttons=review_buttons,
             )
             shake_x, shake_y = self.effects.shake_offset()
 

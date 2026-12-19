@@ -4,7 +4,7 @@ import pytest
 from seabattle.ai import BotDifficulty
 from seabattle.core import CellState, Coord, GamePhase, PlayerId, ShotOutcome
 from seabattle.ui import SeaBattleApp
-from seabattle.ui.app import ScreenMode
+from seabattle.ui.app import BOT_THINK_RANGE, ScreenMode
 from seabattle.ui.theme import (
     BASE_HEIGHT,
     BASE_WIDTH,
@@ -106,9 +106,47 @@ def test_ui_difficulty_locked_and_no_perimeter_hints_for_player(headless_app: Se
     assert app.engine.current_turn is PlayerId.PLAYER_TWO
 
     assert app.fire_player_shot(Coord(0, 0)) is None
-    app.update(0.5)
+    app.update(2.0)
     assert app.last_bot_shot is not None
     app.render()
+
+
+def test_ui_bot_think_delay_scales_with_difficulty(headless_app: SeaBattleApp) -> None:
+    order = (
+        BotDifficulty.EASY,
+        BotDifficulty.CLASSIC_V1,
+        BotDifficulty.MEDIUM,
+        BotDifficulty.HARD,
+    )
+    for prev_diff, next_diff in zip(order, order[1:]):
+        assert BOT_THINK_RANGE[prev_diff][0] < BOT_THINK_RANGE[next_diff][0]
+        assert BOT_THINK_RANGE[prev_diff][1] < BOT_THINK_RANGE[next_diff][1]
+
+    app = headless_app
+    app.set_difficulty(BotDifficulty.HARD)
+    app.enter_setup()
+    app.place_smart_player_fleet()
+    assert app.start_battle()
+
+    enemy_board = app.engine.board_for(PlayerId.PLAYER_TWO)
+    miss_coord = next(
+        Coord(r, c)
+        for r in range(10)
+        for c in range(10)
+        if enemy_board.ship_at(Coord(r, c)) is None
+    )
+    record = app.fire_player_shot(miss_coord)
+    assert record is not None and record.outcome is ShotOutcome.MISS
+
+    lo, hi = BOT_THINK_RANGE[BotDifficulty.HARD]
+    assert lo <= app.bot_timer <= hi
+
+    app.update(0.5)
+    assert app.last_bot_shot is None
+    app.render()
+
+    app.update(1.5)
+    assert app.last_bot_shot is not None
 
 
 def test_ui_resize_fullscreen_and_finish_flow(headless_app: SeaBattleApp) -> None:

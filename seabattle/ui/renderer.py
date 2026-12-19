@@ -45,10 +45,10 @@ DIFFICULTY_LABELS: dict[BotDifficulty, str] = {
 }
 
 DIFFICULTY_NOTES: dict[BotDifficulty, str] = {
-    BotDifficulty.EASY: "Random shots, finishes adjacent hits",
-    BotDifficulty.CLASSIC_V1: "Original v1 bot (edge quirk included)",
-    BotDifficulty.MEDIUM: "Probability grid with clean targeting",
-    BotDifficulty.HARD: "Weighted map and edge fleet placement",
+    BotDifficulty.EASY: "Fast & casual · random shots",
+    BotDifficulty.CLASSIC_V1: "Original v1 bot · steady pace",
+    BotDifficulty.MEDIUM: "Probability grid · thoughtful",
+    BotDifficulty.HARD: "Weighted map & smart fleet · slow thinker",
 }
 
 
@@ -66,6 +66,8 @@ class NotebookRenderer:
         surface.blit(self._spread, (0, 0))
 
         title = self.fonts.title.render("SeaBattle", True, Palette.INK_BLUE)
+        hl_rect = pygame.Rect(162, 148, title.get_width() + 18, 30)
+        sketch_highlighter(surface, hl_rect, Palette.STICKY_YELLOW, alpha=140, seed=10)
         surface.blit(title, (168, 108))
         sketch_underline(surface, 168, 168 + title.get_width() + 18, 184, Palette.INK_BLUE, seed=12, double=True)
 
@@ -74,7 +76,7 @@ class NotebookRenderer:
 
         sketch_title_doodle(surface, pygame.Rect(148, 286, 520, 340))
 
-        hint = self.fonts.small.render("F11 fullscreen  ·  M mute  ·  Esc quit", True, Palette.PENCIL_LIGHT)
+        hint = self.fonts.small.render("F11 fullscreen  ·  M mute  ·  Esc quit", True, Palette.PENCIL)
         surface.blit(hint, (172, 756))
 
         heading = self.fonts.heading.render("Choose opponent", True, Palette.INK_DARK)
@@ -113,16 +115,13 @@ class NotebookRenderer:
         surface.blit(left_title, (PLAYER_GRID_RECT.left, 58))
         sketch_underline(surface, PLAYER_GRID_RECT.left, PLAYER_GRID_RECT.left + left_title.get_width() + 8, 97, Palette.INK_BLUE, seed=31, double=True)
 
-        status_text, status_color = self._status_text(engine, bot_thinking)
+        status_text, status_color, status_fill = self._status_badge(engine, bot_thinking, effects.pulse_time)
+        badge_rect = pygame.Rect(PLAYER_GRID_RECT.right - 220, 62, 220, 36)
+        pygame.draw.rect(surface, Palette.CARD_SHADOW, badge_rect.move(3, 3), border_radius=3)
+        pygame.draw.rect(surface, status_fill, badge_rect, border_radius=3)
+        sketch_rect(surface, badge_rect, status_color, width=2, seed=55, overshoot=1)
         status_surf = self.fonts.body_bold.render(status_text, True, status_color)
-        status_rect = status_surf.get_rect(midright=(PLAYER_GRID_RECT.right, 80))
-        if engine.phase is GamePhase.PLAYING:
-            hl = Palette.HIGHLIGHT_YELLOW if bot_thinking else Palette.HIGHLIGHT_GREEN
-            sketch_highlighter(surface, status_rect.inflate(10, 4), hl, alpha=110, seed=55)
-        elif engine.phase is GamePhase.FINISHED:
-            hl = Palette.HIGHLIGHT_GREEN if engine.winner is PlayerId.PLAYER_ONE else Palette.HIGHLIGHT_RED
-            sketch_highlighter(surface, status_rect.inflate(12, 6), hl, alpha=135, seed=59)
-        surface.blit(status_surf, status_rect)
+        surface.blit(status_surf, status_surf.get_rect(center=badge_rect.center))
 
         right_title = self.fonts.heading.render("Opponent", True, Palette.INK_DARK)
         surface.blit(right_title, (ENEMY_GRID_RECT.left, 58))
@@ -193,13 +192,17 @@ class NotebookRenderer:
             cy = grid_rect.top + row * CELL_SIZE + CELL_SIZE // 2
             surface.blit(row_surf, row_surf.get_rect(midright=(grid_rect.left - 12, cy)))
 
+        tint = pygame.Surface(grid_rect.size, pygame.SRCALPHA)
+        tint.fill((*Palette.BOARD_TINT, 135))
+        surface.blit(tint, grid_rect.topleft)
+
         for i in range(1, board.size):
             x = grid_rect.left + i * CELL_SIZE
             y = grid_rect.top + i * CELL_SIZE
-            pygame.draw.line(surface, (148, 178, 212), (x, grid_rect.top), (x, grid_rect.bottom), 1)
-            pygame.draw.line(surface, (148, 178, 212), (grid_rect.left, y), (grid_rect.right, y), 1)
+            pygame.draw.line(surface, (138, 168, 206), (x, grid_rect.top), (x, grid_rect.bottom), 1)
+            pygame.draw.line(surface, (138, 168, 206), (grid_rect.left, y), (grid_rect.right, y), 1)
 
-        sketch_rect(surface, grid_rect, Palette.INK_BLUE, width=3, seed=board_seed, overshoot=3)
+        sketch_rect(surface, grid_rect, Palette.INK_DARK, width=3, seed=board_seed, overshoot=3)
 
         if reveal_ships:
             for ship in board.ships:
@@ -309,8 +312,8 @@ class NotebookRenderer:
 
         player_board = engine.board_for(PlayerId.PLAYER_ONE)
         self._draw_ship_strip(surface, PLAYER_GRID_RECT.left, 658, player_board, seed_base=500)
-        stat = self.fonts.small.render(f"Bot shots: {player_board.fired_shots_count}", True, Palette.PENCIL)
-        surface.blit(stat, (PLAYER_GRID_RECT.left, 750))
+        stat = self.fonts.body.render(f"Bot shots: {player_board.fired_shots_count}", True, Palette.INK_DARK)
+        surface.blit(stat, (PLAYER_GRID_RECT.left, 746))
 
     def _draw_right_footer(
         self,
@@ -343,8 +346,8 @@ class NotebookRenderer:
             return
 
         self._draw_ship_strip(surface, ENEMY_GRID_RECT.left, 658, enemy_board, seed_base=600)
-        stat = self.fonts.small.render(f"Your shots: {enemy_board.fired_shots_count}", True, Palette.PENCIL)
-        surface.blit(stat, (ENEMY_GRID_RECT.left, 750))
+        stat = self.fonts.body.render(f"Your shots: {enemy_board.fired_shots_count}", True, Palette.INK_DARK)
+        surface.blit(stat, (ENEMY_GRID_RECT.left, 746))
 
     @staticmethod
     def _draw_ship_strip(
@@ -384,15 +387,22 @@ class NotebookRenderer:
                 py += 34
 
     @staticmethod
-    def _status_text(engine: GameEngine, bot_thinking: bool) -> tuple[str, tuple[int, int, int]]:
+    def _status_badge(
+        engine: GameEngine,
+        bot_thinking: bool,
+        pulse_time: float,
+    ) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
         if engine.phase is GamePhase.SETUP:
             p1 = engine.board_for(PlayerId.PLAYER_ONE)
             if p1.is_fleet_complete:
-                return ("All ships placed", Palette.INK_GREEN)
+                return ("All ships placed", Palette.INK_GREEN, Palette.STICKY_GREEN)
             left = len(p1.fleet_spec) - len(p1.ships)
-            return (f"Place your ships ({left} left)", Palette.INK_BLUE)
+            return (f"Place ships ({left} left)", Palette.INK_BLUE, Palette.CARD_PAPER)
         if engine.phase is GamePhase.FINISHED:
-            return ("You win!", Palette.INK_GREEN) if engine.winner is PlayerId.PLAYER_ONE else ("Bot wins", Palette.INK_RED)
+            if engine.winner is PlayerId.PLAYER_ONE:
+                return ("You win!", Palette.INK_GREEN, Palette.STICKY_GREEN)
+            return ("Bot wins", Palette.INK_RED, Palette.STICKY_RED)
         if bot_thinking or engine.current_turn is PlayerId.PLAYER_TWO:
-            return ("Bot's turn...", Palette.PENCIL)
-        return ("Your turn", Palette.INK_BLUE)
+            dots = "." * (int(pulse_time * 2.5) % 3 + 1)
+            return (f"Bot is thinking{dots}", Palette.INK_DARK, Palette.STICKY_YELLOW)
+        return ("Your turn", Palette.INK_GREEN, Palette.STICKY_GREEN)

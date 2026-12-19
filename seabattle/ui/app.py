@@ -4,6 +4,7 @@ from collections import Counter
 import ctypes
 from enum import Enum
 import os
+import random
 import sys
 
 import pygame
@@ -39,6 +40,14 @@ from .theme import (
 from .widgets import InkButton
 
 
+BOT_THINK_RANGE: dict[BotDifficulty, tuple[float, float]] = {
+    BotDifficulty.EASY: (0.35, 0.60),
+    BotDifficulty.CLASSIC_V1: (0.55, 0.90),
+    BotDifficulty.MEDIUM: (0.75, 1.25),
+    BotDifficulty.HARD: (1.05, 1.65),
+}
+
+
 class ScreenMode(str, Enum):
     MENU = "menu"
     GAME = "game"
@@ -69,9 +78,9 @@ class SeaBattleApp:
         self.engine = GameEngine(auto_reveal_perimeter=False)
         self.difficulty = BotDifficulty.HARD
         self.bot: BotStrategy = create_bot(self.difficulty)
+        self._think_rng = random.Random()
         self.selected_length: int | None = 4
         self.placement_direction = Direction.RIGHT
-        self.bot_turn_delay = 0.40
         self.bot_timer = 0.0
         self.last_player_shot: Coord | None = None
         self.last_bot_shot: Coord | None = None
@@ -107,7 +116,7 @@ class SeaBattleApp:
         self._menu_play_button = InkButton(
             pygame.Rect(800, 562, 224, 58),
             "Play",
-            highlight=Palette.HIGHLIGHT_GREEN,
+            highlight=Palette.STICKY_GREEN,
             seed=55,
         )
         self._menu_quit_button = InkButton(
@@ -138,13 +147,13 @@ class SeaBattleApp:
         self._start_button = InkButton(
             pygame.Rect(800, 728, 194, 48),
             "Start",
-            highlight=Palette.HIGHLIGHT_GREEN,
+            highlight=Palette.STICKY_GREEN,
             seed=89,
         )
         self._again_button = InkButton(
             pygame.Rect(800, 724, 176, 48),
             "Play again",
-            highlight=Palette.HIGHLIGHT_GREEN,
+            highlight=Palette.STICKY_GREEN,
             seed=91,
         )
         self._finish_menu_button = InkButton(
@@ -297,6 +306,11 @@ class SeaBattleApp:
         self.sound.play("place")
         return True
 
+    def next_bot_delay(self, *, chain: bool = False) -> float:
+        lo, hi = BOT_THINK_RANGE[self.difficulty]
+        delay = self._think_rng.uniform(lo, hi)
+        return delay * 0.72 if chain else delay
+
     def fire_player_shot(self, coord: Coord) -> ShotRecord | None:
         if self.screen_mode is not ScreenMode.GAME or self.engine.phase is not GamePhase.PLAYING:
             return None
@@ -314,7 +328,7 @@ class SeaBattleApp:
             self.sound.play("victory")
             self.bot_timer = 0.0
         elif self.engine.current_turn is PlayerId.PLAYER_TWO:
-            self.bot_timer = self.bot_turn_delay
+            self.bot_timer = self.next_bot_delay(chain=False)
         return record
 
     def execute_bot_shot(self) -> ShotRecord | None:
@@ -335,7 +349,7 @@ class SeaBattleApp:
             self.sound.play("defeat")
             self.bot_timer = 0.0
         elif self.engine.current_turn is PlayerId.PLAYER_TWO:
-            self.bot_timer = self.bot_turn_delay
+            self.bot_timer = self.next_bot_delay(chain=True)
         return record
 
     def _trigger_shot_feedback(self, record: ShotRecord, grid_rect: pygame.Rect) -> None:

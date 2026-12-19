@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter
 import ctypes
+from enum import Enum
 import os
 import sys
 
@@ -20,19 +21,27 @@ from seabattle.core import (
 )
 
 from .effects import EffectManager
-from .renderer import DIFFICULTY_LABELS, GameRenderer
+from .renderer import DIFFICULTY_LABELS, DIFFICULTY_NOTES, NotebookRenderer
 from .sound import SoundManager
 from .theme import (
+    BASE_HEIGHT,
+    BASE_WIDTH,
     CELL_SIZE,
+    DEFAULT_HEIGHT,
+    DEFAULT_WIDTH,
     ENEMY_GRID_RECT,
     FPS,
     PLAYER_GRID_RECT,
-    WINDOW_HEIGHT,
-    WINDOW_WIDTH,
+    Direction,
     Palette,
     load_fonts,
 )
-from .widgets import Button
+from .widgets import InkButton
+
+
+class ScreenMode(str, Enum):
+    MENU = "menu"
+    GAME = "game"
 
 
 class SeaBattleApp:
@@ -45,55 +54,138 @@ class SeaBattleApp:
 
         pygame.init()
         pygame.font.init()
-        self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
-        pygame.display.set_caption("SeaBattle v2.0 — Tactical Command")
+        self.fullscreen = False
+        self._windowed_size = (DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        self.screen = pygame.display.set_mode(self._windowed_size, pygame.RESIZABLE)
+        pygame.display.set_caption("SeaBattle")
+        self.canvas = pygame.Surface((BASE_WIDTH, BASE_HEIGHT))
         self.clock = pygame.time.Clock()
         self.fonts = load_fonts()
-        self.renderer = GameRenderer(self.fonts)
+        self.renderer = NotebookRenderer(self.fonts)
         self.sound = SoundManager()
         self.effects = EffectManager()
 
-        self.engine = GameEngine()
+        self.screen_mode = ScreenMode.MENU
+        self.engine = GameEngine(auto_reveal_perimeter=False)
         self.difficulty = BotDifficulty.HARD
         self.bot: BotStrategy = create_bot(self.difficulty)
         self.selected_length: int | None = 4
-        self.placement_orientation = Orientation.HORIZONTAL
-        self.bot_turn_delay = 0.42
+        self.placement_direction = Direction.RIGHT
+        self.bot_turn_delay = 0.40
         self.bot_timer = 0.0
         self.last_player_shot: Coord | None = None
         self.last_bot_shot: Coord | None = None
         self.running = True
         self.mouse_pos: tuple[int, int] = (0, 0)
 
-        self._difficulty_buttons: dict[BotDifficulty, Button] = {
-            BotDifficulty.EASY: Button(pygame.Rect(682, 12, 72, 34), DIFFICULTY_LABELS[BotDifficulty.EASY]),
-            BotDifficulty.CLASSIC_V1: Button(pygame.Rect(762, 12, 96, 34), DIFFICULTY_LABELS[BotDifficulty.CLASSIC_V1]),
-            BotDifficulty.MEDIUM: Button(pygame.Rect(866, 12, 82, 34), DIFFICULTY_LABELS[BotDifficulty.MEDIUM]),
-            BotDifficulty.HARD: Button(pygame.Rect(956, 12, 68, 34), DIFFICULTY_LABELS[BotDifficulty.HARD]),
+        self._menu_diff_buttons: dict[BotDifficulty, InkButton] = {
+            BotDifficulty.EASY: InkButton(
+                pygame.Rect(800, 186, 472, 68),
+                DIFFICULTY_LABELS[BotDifficulty.EASY],
+                sublabel=DIFFICULTY_NOTES[BotDifficulty.EASY],
+                seed=11,
+            ),
+            BotDifficulty.CLASSIC_V1: InkButton(
+                pygame.Rect(800, 272, 472, 68),
+                DIFFICULTY_LABELS[BotDifficulty.CLASSIC_V1],
+                sublabel=DIFFICULTY_NOTES[BotDifficulty.CLASSIC_V1],
+                seed=22,
+            ),
+            BotDifficulty.MEDIUM: InkButton(
+                pygame.Rect(800, 358, 472, 68),
+                DIFFICULTY_LABELS[BotDifficulty.MEDIUM],
+                sublabel=DIFFICULTY_NOTES[BotDifficulty.MEDIUM],
+                seed=33,
+            ),
+            BotDifficulty.HARD: InkButton(
+                pygame.Rect(800, 444, 472, 68),
+                DIFFICULTY_LABELS[BotDifficulty.HARD],
+                sublabel=DIFFICULTY_NOTES[BotDifficulty.HARD],
+                seed=44,
+            ),
         }
-        self._sound_button = Button(pygame.Rect(1042, 12, 92, 34), "Sound: ON")
-        self._new_game_button = Button(pygame.Rect(1142, 12, 114, 34), "New Game")
+        self._menu_play_button = InkButton(
+            pygame.Rect(800, 562, 224, 58),
+            "Play",
+            highlight=Palette.HIGHLIGHT_GREEN,
+            seed=55,
+        )
+        self._menu_quit_button = InkButton(
+            pygame.Rect(1048, 562, 140, 58),
+            "Quit",
+            seed=66,
+        )
 
-        self._ship_buttons: dict[int, Button] = {
-            4: Button(pygame.Rect(44, 594, 110, 46), "4-Deck"),
-            3: Button(pygame.Rect(162, 594, 110, 46), "3-Deck"),
-            2: Button(pygame.Rect(280, 594, 110, 46), "2-Deck"),
-            1: Button(pygame.Rect(398, 594, 110, 46), "1-Deck"),
+        self._menu_button = InkButton(pygame.Rect(1042, 66, 72, 34), "Menu", seed=71)
+        self._mute_button = InkButton(pygame.Rect(1122, 66, 80, 34), "Sound", seed=72)
+        self._full_button = InkButton(pygame.Rect(1210, 66, 70, 34), "Full", seed=73)
+
+        self._ship_buttons: dict[int, InkButton] = {
+            4: InkButton(pygame.Rect(160, 656, 108, 58), "", ship_length=4, seed=81),
+            3: InkButton(pygame.Rect(280, 656, 108, 58), "", ship_length=3, seed=82),
+            2: InkButton(pygame.Rect(400, 656, 108, 58), "", ship_length=2, seed=83),
+            1: InkButton(pygame.Rect(520, 656, 120, 58), "", ship_length=1, seed=84),
         }
-        self._rotate_button = Button(pygame.Rect(536, 594, 124, 46), "Rotate [R]")
-        self._random_button = Button(pygame.Rect(670, 594, 104, 46), "Random")
-        self._tactical_button = Button(pygame.Rect(784, 594, 104, 46), "Tactical")
-        self._clear_button = Button(pygame.Rect(898, 594, 92, 46), "Clear")
-        self._launch_button = Button(
-            pygame.Rect(1024, 592, 210, 50),
-            "LAUNCH BATTLE",
-            accent=Palette.ACCENT_GREEN,
+        self._rotate_button = InkButton(
+            pygame.Rect(160, 730, 130, 44),
+            "Rotate",
+            direction_icon=self.placement_direction,
+            seed=85,
         )
-        self._play_again_button = Button(
-            pygame.Rect(1036, 586, 198, 48),
-            "PLAY AGAIN",
-            accent=Palette.ACCENT_GREEN,
+        self._random_button = InkButton(pygame.Rect(302, 730, 108, 44), "Random", seed=86)
+        self._smart_button = InkButton(pygame.Rect(422, 730, 102, 44), "Smart", seed=87)
+        self._clear_button = InkButton(pygame.Rect(536, 730, 104, 44), "Clear", seed=88)
+        self._start_button = InkButton(
+            pygame.Rect(800, 728, 194, 48),
+            "Start",
+            highlight=Palette.HIGHLIGHT_GREEN,
+            seed=89,
         )
+        self._again_button = InkButton(
+            pygame.Rect(800, 724, 176, 48),
+            "Play again",
+            highlight=Palette.HIGHLIGHT_GREEN,
+            seed=91,
+        )
+        self._finish_menu_button = InkButton(
+            pygame.Rect(994, 724, 130, 48),
+            "Menu",
+            seed=92,
+        )
+
+    def _viewport(self) -> tuple[float, int, int, int, int]:
+        win_w, win_h = self.screen.get_size()
+        if win_w <= 0 or win_h <= 0:
+            return (1.0, 0, 0, BASE_WIDTH, BASE_HEIGHT)
+        scale = min(win_w / BASE_WIDTH, win_h / BASE_HEIGHT)
+        scaled_w = max(1, int(BASE_WIDTH * scale))
+        scaled_h = max(1, int(BASE_HEIGHT * scale))
+        offset_x = (win_w - scaled_w) // 2
+        offset_y = (win_h - scaled_h) // 2
+        return (scale, offset_x, offset_y, scaled_w, scaled_h)
+
+    def window_to_canvas(self, pos: tuple[int, int]) -> tuple[int, int]:
+        scale, offset_x, offset_y, _, _ = self._viewport()
+        if scale <= 0.0:
+            return pos
+        cx = int((pos[0] - offset_x) / scale)
+        cy = int((pos[1] - offset_y) / scale)
+        return (cx, cy)
+
+    def toggle_fullscreen(self) -> bool:
+        try:
+            if not self.fullscreen:
+                self._windowed_size = self.screen.get_size()
+                desktop_sizes = pygame.display.get_desktop_sizes() if hasattr(pygame.display, "get_desktop_sizes") else []
+                size = desktop_sizes[0] if desktop_sizes else (0, 0)
+                self.screen = pygame.display.set_mode(size, pygame.FULLSCREEN)
+                self.fullscreen = True
+            else:
+                self.screen = pygame.display.set_mode(self._windowed_size, pygame.RESIZABLE)
+                self.fullscreen = False
+        except pygame.error:
+            pass
+        return self.fullscreen
 
     @staticmethod
     def coord_from_pixel(grid_rect: pygame.Rect, pos: tuple[int, int]) -> Coord | None:
@@ -130,6 +222,42 @@ class SeaBattleApp:
                 return
         self.selected_length = None
 
+    def rotate_placement(self) -> Direction:
+        self.placement_direction = self.placement_direction.clockwise()
+        self.sound.play("click")
+        return self.placement_direction
+
+    def set_difficulty(self, difficulty: BotDifficulty) -> bool:
+        if self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP:
+            return False
+        if difficulty is not self.difficulty:
+            self.difficulty = difficulty
+            self.bot = create_bot(difficulty)
+            self.sound.play("click")
+        return True
+
+    def enter_setup(self) -> None:
+        self.engine.reset()
+        self.bot = create_bot(self.difficulty)
+        self.screen_mode = ScreenMode.GAME
+        self.selected_length = 4
+        self.placement_direction = Direction.RIGHT
+        self.bot_timer = 0.0
+        self.last_player_shot = None
+        self.last_bot_shot = None
+        self.effects.clear()
+        self.sound.play("click")
+
+    def return_to_menu(self) -> None:
+        self.engine.reset()
+        self.bot.reset()
+        self.screen_mode = ScreenMode.MENU
+        self.bot_timer = 0.0
+        self.last_player_shot = None
+        self.last_bot_shot = None
+        self.effects.clear()
+        self.sound.play("click")
+
     def place_random_player_fleet(self) -> None:
         if self.engine.phase is not GamePhase.SETUP:
             return
@@ -137,7 +265,7 @@ class SeaBattleApp:
         self.selected_length = None
         self.sound.play("place")
 
-    def place_tactical_player_fleet(self) -> None:
+    def place_smart_player_fleet(self) -> None:
         if self.engine.phase is not GamePhase.SETUP:
             return
         place_fleet_tactically(self.engine.board_for(PlayerId.PLAYER_ONE))
@@ -151,22 +279,15 @@ class SeaBattleApp:
         self.selected_length = 4
         self.sound.play("click")
 
-    def set_difficulty(self, difficulty: BotDifficulty) -> None:
-        if difficulty is self.difficulty:
-            return
-        self.difficulty = difficulty
-        self.bot = create_bot(difficulty)
-        self.sound.play("click")
-
     def start_battle(self) -> bool:
-        if self.engine.phase is not GamePhase.SETUP:
+        if self.screen_mode is not ScreenMode.GAME or self.engine.phase is not GamePhase.SETUP:
             return False
         player_board = self.engine.board_for(PlayerId.PLAYER_ONE)
         if not player_board.is_fleet_complete:
             return False
         enemy_board = self.engine.board_for(PlayerId.PLAYER_TWO)
         enemy_board.clear()
-        self.bot.reset()
+        self.bot = create_bot(self.difficulty)
         self.bot.place_fleet(enemy_board)
         self.engine.start_game(starting_player=PlayerId.PLAYER_ONE)
         self.bot_timer = 0.0
@@ -177,7 +298,7 @@ class SeaBattleApp:
         return True
 
     def fire_player_shot(self, coord: Coord) -> ShotRecord | None:
-        if self.engine.phase is not GamePhase.PLAYING:
+        if self.screen_mode is not ScreenMode.GAME or self.engine.phase is not GamePhase.PLAYING:
             return None
         if self.engine.current_turn is not PlayerId.PLAYER_ONE:
             return None
@@ -197,7 +318,7 @@ class SeaBattleApp:
         return record
 
     def execute_bot_shot(self) -> ShotRecord | None:
-        if self.engine.phase is not GamePhase.PLAYING:
+        if self.screen_mode is not ScreenMode.GAME or self.engine.phase is not GamePhase.PLAYING:
             return None
         if self.engine.current_turn is not PlayerId.PLAYER_TWO:
             return None
@@ -234,24 +355,15 @@ class SeaBattleApp:
                 self.effects.spawn_sunk([rect.center], [rect])
             self.sound.play("sunk")
 
-    def new_game(self) -> None:
-        self.engine.reset()
-        self.bot.reset()
-        self.selected_length = 4
-        self.placement_orientation = Orientation.HORIZONTAL
-        self.bot_timer = 0.0
-        self.last_player_shot = None
-        self.last_bot_shot = None
-        self.effects.clear()
-        self.sound.play("click")
-
     def _handle_setup_grid_click(self, coord: Coord) -> None:
         board = self.engine.board_for(PlayerId.PLAYER_ONE)
         existing = board.ship_at(coord)
         if existing is not None:
             board.remove_ship_at(coord)
             self.selected_length = existing.length
-            self.placement_orientation = existing.orientation
+            self.placement_direction = (
+                Direction.RIGHT if existing.orientation is Orientation.HORIZONTAL else Direction.DOWN
+            )
             self.sound.play("click")
             return
 
@@ -261,21 +373,32 @@ class SeaBattleApp:
         if remaining.get(self.selected_length, 0) <= 0:
             self.select_next_unplaced_length()
             return
-        if board.can_place_ship(self.selected_length, coord, self.placement_orientation):
-            board.place_ship(self.selected_length, coord, self.placement_orientation)
+        origin, orientation = self.placement_direction.resolve_placement(coord, self.selected_length)
+        if board.can_place_ship(self.selected_length, origin, orientation):
+            board.place_ship(self.selected_length, origin, orientation)
             self.sound.play("place")
             self.select_next_unplaced_length()
 
-    def _handle_button_click(self, pos: tuple[int, int]) -> bool:
-        for difficulty, button in self._difficulty_buttons.items():
+    def _handle_menu_click(self, pos: tuple[int, int]) -> None:
+        for difficulty, button in self._menu_diff_buttons.items():
             if button.contains(pos):
                 self.set_difficulty(difficulty)
-                return True
-        if self._sound_button.contains(pos):
+                return
+        if self._menu_play_button.contains(pos):
+            self.enter_setup()
+            return
+        if self._menu_quit_button.contains(pos):
+            self.running = False
+
+    def _handle_game_button_click(self, pos: tuple[int, int]) -> bool:
+        if self._menu_button.contains(pos):
+            self.return_to_menu()
+            return True
+        if self._mute_button.contains(pos):
             self.sound.toggle_mute()
             return True
-        if self._new_game_button.contains(pos):
-            self.new_game()
+        if self._full_button.contains(pos):
+            self.toggle_fullscreen()
             return True
 
         if self.engine.phase is GamePhase.SETUP:
@@ -286,24 +409,26 @@ class SeaBattleApp:
                     self.sound.play("click")
                     return True
             if self._rotate_button.contains(pos):
-                self.placement_orientation = self.placement_orientation.toggled()
-                self.sound.play("click")
+                self.rotate_placement()
                 return True
             if self._random_button.contains(pos):
                 self.place_random_player_fleet()
                 return True
-            if self._tactical_button.contains(pos):
-                self.place_tactical_player_fleet()
+            if self._smart_button.contains(pos):
+                self.place_smart_player_fleet()
                 return True
             if self._clear_button.contains(pos):
                 self.clear_player_fleet()
                 return True
-            if self._launch_button.contains(pos) and not self._launch_button.disabled:
+            if self._start_button.contains(pos) and not self._start_button.disabled:
                 self.start_battle()
                 return True
         elif self.engine.phase is GamePhase.FINISHED:
-            if self._play_again_button.contains(pos):
-                self.new_game()
+            if self._again_button.contains(pos):
+                self.enter_setup()
+                return True
+            if self._finish_menu_button.contains(pos):
+                self.return_to_menu()
                 return True
         return False
 
@@ -312,46 +437,66 @@ class SeaBattleApp:
             self.running = False
             return
 
+        if event.type == pygame.VIDEORESIZE:
+            if not self.fullscreen:
+                w = max(640, event.w)
+                h = max(400, event.h)
+                self._windowed_size = (w, h)
+                self.screen = pygame.display.set_mode(self._windowed_size, pygame.RESIZABLE)
+            return
+
         if event.type == pygame.MOUSEMOTION:
-            self.mouse_pos = event.pos
+            self.mouse_pos = self.window_to_canvas(event.pos)
             return
 
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
-                self.running = False
-            elif event.key == pygame.K_r and self.engine.phase is GamePhase.SETUP:
-                self.placement_orientation = self.placement_orientation.toggled()
-                self.sound.play("click")
-            elif event.key == pygame.K_n:
-                self.new_game()
+                if self.fullscreen:
+                    self.toggle_fullscreen()
+                elif self.screen_mode is ScreenMode.GAME:
+                    self.return_to_menu()
+                else:
+                    self.running = False
+            elif event.key == pygame.K_F11:
+                self.toggle_fullscreen()
             elif event.key == pygame.K_m:
                 self.sound.toggle_mute()
+            elif event.key == pygame.K_r and self.screen_mode is ScreenMode.GAME and self.engine.phase is GamePhase.SETUP:
+                self.rotate_placement()
             return
 
         if event.type == pygame.MOUSEBUTTONDOWN:
-            self.mouse_pos = event.pos
-            if event.button == 3 and self.engine.phase is GamePhase.SETUP:
-                self.placement_orientation = self.placement_orientation.toggled()
-                self.sound.play("click")
+            pos = self.window_to_canvas(event.pos)
+            self.mouse_pos = pos
+            if event.button == 3 and self.screen_mode is ScreenMode.GAME and self.engine.phase is GamePhase.SETUP:
+                self.rotate_placement()
                 return
             if event.button != 1:
                 return
-            if self._handle_button_click(event.pos):
+            if self.screen_mode is ScreenMode.MENU:
+                self._handle_menu_click(pos)
+                return
+            if self._handle_game_button_click(pos):
                 return
             if self.engine.phase is GamePhase.SETUP:
-                coord = self.coord_from_pixel(PLAYER_GRID_RECT, event.pos)
+                coord = self.coord_from_pixel(PLAYER_GRID_RECT, pos)
                 if coord is not None:
                     self._handle_setup_grid_click(coord)
             elif self.engine.phase is GamePhase.PLAYING:
-                coord = self.coord_from_pixel(ENEMY_GRID_RECT, event.pos)
+                coord = self.coord_from_pixel(ENEMY_GRID_RECT, pos)
                 if coord is not None:
                     self.fire_player_shot(coord)
 
-    def _sync_button_states(self) -> tuple[list[Button], list[Button], list[Button]]:
-        for difficulty, button in self._difficulty_buttons.items():
+    def _sync_menu_buttons(self) -> list[InkButton]:
+        for difficulty, button in self._menu_diff_buttons.items():
             button.active = difficulty is self.difficulty
-        self._sound_button.label = "Sound: OFF" if self.sound.muted else "Sound: ON"
-        self._sound_button.active = self.sound.muted
+        return [*self._menu_diff_buttons.values(), self._menu_play_button, self._menu_quit_button]
+
+    def _sync_game_buttons(self) -> tuple[list[InkButton], list[InkButton], InkButton, list[InkButton]]:
+        self._mute_button.label = "Muted" if self.sound.muted else "Sound"
+        self._mute_button.active = self.sound.muted
+        self._full_button.label = "Window" if self.fullscreen else "Full"
+        self._rotate_button.direction_icon = self.placement_direction
 
         remaining = self.remaining_to_place()
         for length, button in self._ship_buttons.items():
@@ -360,60 +505,69 @@ class SeaBattleApp:
             button.disabled = count == 0
             button.active = self.selected_length == length and count > 0
 
-        self._launch_button.disabled = not self.engine.board_for(PlayerId.PLAYER_ONE).is_fleet_complete
+        self._start_button.disabled = not self.engine.board_for(PlayerId.PLAYER_ONE).is_fleet_complete
 
-        header_buttons = [
-            *self._difficulty_buttons.values(),
-            self._sound_button,
-            self._new_game_button,
-        ]
+        utility_buttons = [self._menu_button, self._mute_button, self._full_button]
         setup_buttons = [
             *self._ship_buttons.values(),
             self._rotate_button,
             self._random_button,
-            self._tactical_button,
+            self._smart_button,
             self._clear_button,
-            self._launch_button,
         ]
-        finish_buttons = [self._play_again_button]
-        return header_buttons, setup_buttons, finish_buttons
+        finish_buttons = [self._again_button, self._finish_menu_button]
+        return utility_buttons, setup_buttons, self._start_button, finish_buttons
 
     def update(self, dt: float) -> None:
         self.effects.update(dt)
-        if self.engine.phase is GamePhase.PLAYING and self.engine.current_turn is PlayerId.PLAYER_TWO:
+        if (
+            self.screen_mode is ScreenMode.GAME
+            and self.engine.phase is GamePhase.PLAYING
+            and self.engine.current_turn is PlayerId.PLAYER_TWO
+        ):
             self.bot_timer -= dt
             if self.bot_timer <= 0.0:
                 self.execute_bot_shot()
 
     def render(self) -> None:
-        header_buttons, setup_buttons, finish_buttons = self._sync_button_states()
-        player_hover = self.coord_from_pixel(PLAYER_GRID_RECT, self.mouse_pos)
-        enemy_hover = self.coord_from_pixel(ENEMY_GRID_RECT, self.mouse_pos)
-        bot_thinking = self.engine.phase is GamePhase.PLAYING and self.engine.current_turn is PlayerId.PLAYER_TWO
+        if self.screen_mode is ScreenMode.MENU:
+            self.renderer.draw_menu(self.canvas, self.mouse_pos, self._sync_menu_buttons())
+            shake_x, shake_y = (0, 0)
+        else:
+            utility_buttons, setup_buttons, start_button, finish_buttons = self._sync_game_buttons()
+            player_hover = self.coord_from_pixel(PLAYER_GRID_RECT, self.mouse_pos)
+            enemy_hover = self.coord_from_pixel(ENEMY_GRID_RECT, self.mouse_pos)
+            bot_thinking = (
+                self.engine.phase is GamePhase.PLAYING
+                and self.engine.current_turn is PlayerId.PLAYER_TWO
+            )
+            self.renderer.draw_game(
+                surface=self.canvas,
+                engine=self.engine,
+                difficulty=self.difficulty,
+                effects=self.effects,
+                mouse_pos=self.mouse_pos,
+                utility_buttons=utility_buttons,
+                setup_buttons=setup_buttons,
+                start_button=start_button,
+                finish_buttons=finish_buttons,
+                selected_length=self.selected_length,
+                placement_direction=self.placement_direction,
+                player_hover=player_hover,
+                enemy_hover=enemy_hover,
+                last_player_shot=self.last_player_shot,
+                last_bot_shot=self.last_bot_shot,
+                bot_thinking=bot_thinking,
+            )
+            shake_x, shake_y = self.effects.shake_offset()
 
-        shake_x, shake_y = self.effects.shake_offset()
-        target = self.screen if (shake_x == 0 and shake_y == 0) else pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
-        self.renderer.draw_frame(
-            surface=target,
-            engine=self.engine,
-            difficulty=self.difficulty,
-            effects=self.effects,
-            mouse_pos=self.mouse_pos,
-            header_buttons=header_buttons,
-            setup_buttons=setup_buttons,
-            finish_buttons=finish_buttons,
-            selected_length=self.selected_length,
-            placement_orientation=self.placement_orientation,
-            player_hover=player_hover,
-            enemy_hover=enemy_hover,
-            last_player_shot=self.last_player_shot,
-            last_bot_shot=self.last_bot_shot,
-            bot_thinking=bot_thinking,
-            muted=self.sound.muted,
-        )
-        if target is not self.screen:
-            self.screen.fill(Palette.BG)
-            self.screen.blit(target, (shake_x, shake_y))
+        self.screen.fill(Palette.DESK_EDGE)
+        _, offset_x, offset_y, scaled_w, scaled_h = self._viewport()
+        if (scaled_w, scaled_h) == (BASE_WIDTH, BASE_HEIGHT):
+            self.screen.blit(self.canvas, (offset_x + shake_x, offset_y + shake_y))
+        else:
+            scaled = pygame.transform.smoothscale(self.canvas, (scaled_w, scaled_h))
+            self.screen.blit(scaled, (offset_x + shake_x, offset_y + shake_y))
         pygame.display.flip()
 
     def run(self) -> None:

@@ -164,3 +164,25 @@ def test_head_to_head_and_table_formatting() -> None:
     table = format_results_table(results)
     for name in ("Easy", "Classic (v1)", "Medium", "Hard"):
         assert name in table
+
+
+@pytest.mark.parametrize("difficulty", ALL_DIFFICULTIES)
+def test_bots_avoid_sunk_ship_perimeter_without_board_hints(difficulty: BotDifficulty) -> None:
+    board = Board(size=10, fleet_spec=(2, 1))
+    sunk_target = board.place_ship(2, Coord(4, 4), Orientation.HORIZONTAL)
+    board.place_ship(1, Coord(0, 0), Orientation.HORIZONTAL)
+
+    board.receive_shot(Coord(4, 4))
+    board.receive_shot(Coord(4, 5))
+    view = board.public_view()
+
+    bot = create_bot(difficulty, rng=random.Random(17))
+    heatmap = bot.compute_heatmap(view)
+    perimeter = sunk_target.perimeter(board.size)
+
+    for cell in perimeter:
+        assert heatmap[cell.row][cell.col] == 0.0
+
+    for _ in range(10):
+        choice = bot.choose_shot(view)
+        assert choice not in perimeter

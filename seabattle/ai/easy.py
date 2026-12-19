@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from seabattle.core import BoardView, CellState, Coord
+from seabattle.core import BoardView, Coord
 
-from .base import BotDifficulty, BotStrategy, Heatmap
+from .base import BotDifficulty, BotStrategy, Heatmap, open_cell_grid
 
 
 class EasyBot(BotStrategy):
@@ -11,21 +11,26 @@ class EasyBot(BotStrategy):
 
     def compute_heatmap(self, view: BoardView) -> Heatmap:
         size = view.size
+        open_grid = open_cell_grid(view)
         grid = [[0.0 for _ in range(size)] for _ in range(size)]
         hits = view.unresolved_hits()
         if hits:
             targets: set[Coord] = set()
             for hit in hits:
                 for neighbor in hit.neighbors(include_diagonals=False, size=size):
-                    if view.state_at(neighbor) is CellState.UNKNOWN:
+                    if open_grid[neighbor.row][neighbor.col]:
                         targets.add(neighbor)
             if targets:
                 for coord in targets:
                     grid[coord.row][coord.col] = 1.0
                 return grid
 
-        for coord in view.unknown_cells():
-            grid[coord.row][coord.col] = 1.0
+        for r in range(size):
+            row_open = open_grid[r]
+            row_grid = grid[r]
+            for c in range(size):
+                if row_open[c]:
+                    row_grid[c] = 1.0
         return grid
 
     def choose_shot(self, view: BoardView) -> Coord:

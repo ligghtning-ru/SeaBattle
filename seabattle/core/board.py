@@ -15,9 +15,15 @@ from .models import (
 
 
 class Board:
-    def __init__(self, size: int = BOARD_SIZE, fleet_spec: tuple[int, ...] = FLEET_SPEC) -> None:
+    def __init__(
+        self,
+        size: int = BOARD_SIZE,
+        fleet_spec: tuple[int, ...] = FLEET_SPEC,
+        auto_reveal_perimeter: bool = False,
+    ) -> None:
         self.size = size
         self.fleet_spec = tuple(fleet_spec)
+        self.auto_reveal_perimeter = auto_reveal_perimeter
         self._fleet_quota = Counter(self.fleet_spec)
         self._ships: list[Ship] = []
         self._ship_by_cell: dict[Coord, Ship] = {}
@@ -124,14 +130,16 @@ class Board:
         if ship.is_sunk:
             for cell in ship.cells:
                 self._shots[cell] = ShotOutcome.SUNK
-            revealed = tuple(
-                sorted(
-                    (c for c in ship.perimeter(self.size) if c not in self._shots),
-                    key=lambda c: (c.row, c.col),
+            revealed: tuple[Coord, ...] = ()
+            if self.auto_reveal_perimeter:
+                revealed = tuple(
+                    sorted(
+                        (c for c in ship.perimeter(self.size) if c not in self._shots),
+                        key=lambda c: (c.row, c.col),
+                    )
                 )
-            )
-            for cell in revealed:
-                self._shots[cell] = ShotOutcome.MISS
+                for cell in revealed:
+                    self._shots[cell] = ShotOutcome.MISS
             return (ShotOutcome.SUNK, ship, revealed)
 
         self._shots[coord] = ShotOutcome.HIT

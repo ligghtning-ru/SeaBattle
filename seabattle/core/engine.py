@@ -19,13 +19,23 @@ class GameEngine:
         size: int = BOARD_SIZE,
         fleet_spec: tuple[int, ...] = FLEET_SPEC,
         extra_turn_on_hit: bool = True,
+        auto_reveal_perimeter: bool = False,
     ) -> None:
         self.size = size
         self.fleet_spec = tuple(fleet_spec)
         self.extra_turn_on_hit = extra_turn_on_hit
+        self.auto_reveal_perimeter = auto_reveal_perimeter
         self._boards: dict[PlayerId, Board] = {
-            PlayerId.PLAYER_ONE: Board(size=self.size, fleet_spec=self.fleet_spec),
-            PlayerId.PLAYER_TWO: Board(size=self.size, fleet_spec=self.fleet_spec),
+            PlayerId.PLAYER_ONE: Board(
+                size=self.size,
+                fleet_spec=self.fleet_spec,
+                auto_reveal_perimeter=self.auto_reveal_perimeter,
+            ),
+            PlayerId.PLAYER_TWO: Board(
+                size=self.size,
+                fleet_spec=self.fleet_spec,
+                auto_reveal_perimeter=self.auto_reveal_perimeter,
+            ),
         }
         self._phase = GamePhase.SETUP
         self._current_turn = PlayerId.PLAYER_ONE

@@ -6,20 +6,21 @@ import random
 
 import pygame
 
+from .theme import Palette
+
 
 @dataclass(slots=True)
-class Ripple:
+class InkRing:
     x: float
     y: float
     max_radius: float
     duration: float
     color: tuple[int, int, int]
-    width: int = 2
     elapsed: float = 0.0
 
 
 @dataclass(slots=True)
-class Particle:
+class InkFleck:
     x: float
     y: float
     vx: float
@@ -31,111 +32,110 @@ class Particle:
 
 
 @dataclass(slots=True)
-class FlashCell:
-    rect: pygame.Rect
-    color: tuple[int, int, int]
-    duration: float
+class HitStroke:
+    key: tuple[int, int, int, int]
+    duration: float = 0.18
     elapsed: float = 0.0
 
 
 class EffectManager:
     def __init__(self) -> None:
         self._rng = random.Random()
-        self._ripples: list[Ripple] = []
-        self._particles: list[Particle] = []
-        self._flashes: list[FlashCell] = []
+        self._rings: list[InkRing] = []
+        self._flecks: list[InkFleck] = []
+        self._strokes: dict[tuple[int, int, int, int], HitStroke] = {}
         self.shake_timer = 0.0
-        self.shake_duration = 0.22
+        self.shake_duration = 0.16
         self.shake_magnitude = 0.0
-        self.radar_angle = 0.0
         self.pulse_time = 0.0
 
+    @staticmethod
+    def _rect_key(rect: pygame.Rect) -> tuple[int, int, int, int]:
+        return (rect.x, rect.y, rect.width, rect.height)
+
     def spawn_miss(self, center: tuple[int, int]) -> None:
-        cx, cy = float(center[0]), float(center[1])
-        self._ripples.append(Ripple(cx, cy, 20.0, 0.45, (148, 163, 184), width=2, elapsed=0.0))
-        self._ripples.append(Ripple(cx, cy, 27.0, 0.62, (56, 189, 248), width=1, elapsed=-0.10))
+        self._rings.append(InkRing(float(center[0]), float(center[1]), 18.0, 0.34, Palette.INK_BLUE))
 
     def spawn_hit(self, center: tuple[int, int], cell_rect: pygame.Rect) -> None:
-        cx, cy = float(center[0]), float(center[1])
-        self._flashes.append(FlashCell(cell_rect.copy(), (251, 146, 60), 0.30))
-        self._ripples.append(Ripple(cx, cy, 28.0, 0.42, (249, 115, 22), width=3))
-        colors = ((251, 146, 60), (254, 215, 170), (239, 68, 68), (245, 158, 11))
-        for _ in range(14):
+        key = self._rect_key(cell_rect)
+        self._strokes[key] = HitStroke(key=key, duration=0.18, elapsed=0.0)
+        self._rings.append(InkRing(float(center[0]), float(center[1]), 26.0, 0.32, Palette.INK_RED))
+        for _ in range(8):
             angle = self._rng.uniform(0.0, math.tau)
-            speed = self._rng.uniform(45.0, 140.0)
-            self._particles.append(
-                Particle(
-                    x=cx,
-                    y=cy,
+            speed = self._rng.uniform(35.0, 95.0)
+            self._flecks.append(
+                InkFleck(
+                    x=float(center[0]),
+                    y=float(center[1]),
                     vx=math.cos(angle) * speed,
                     vy=math.sin(angle) * speed,
-                    radius=self._rng.uniform(2.0, 4.2),
-                    duration=self._rng.uniform(0.28, 0.52),
-                    color=self._rng.choice(colors),
+                    radius=self._rng.uniform(1.5, 3.0),
+                    duration=self._rng.uniform(0.24, 0.42),
+                    color=Palette.INK_RED,
                 )
             )
 
     def spawn_sunk(self, centers: list[tuple[int, int]], cell_rects: list[pygame.Rect]) -> None:
-        colors = ((239, 68, 68), (251, 146, 60), (254, 215, 170), (245, 158, 11))
         for rect in cell_rects:
-            self._flashes.append(FlashCell(rect.copy(), (239, 68, 68), 0.45))
+            key = self._rect_key(rect)
+            self._strokes[key] = HitStroke(key=key, duration=0.18, elapsed=0.0)
         for idx, center in enumerate(centers):
-            cx, cy = float(center[0]), float(center[1])
-            self._ripples.append(
-                Ripple(cx, cy, 42.0, 0.65, (239, 68, 68), width=3, elapsed=-idx * 0.04)
+            self._rings.append(
+                InkRing(float(center[0]), float(center[1]), 34.0, 0.46, Palette.INK_RED, elapsed=-idx * 0.04)
             )
-        if centers:
-            for i in range(22):
-                cx, cy = centers[i % len(centers)]
+            for _ in range(5):
                 angle = self._rng.uniform(0.0, math.tau)
-                speed = self._rng.uniform(55.0, 175.0)
-                self._particles.append(
-                    Particle(
-                        x=float(cx),
-                        y=float(cy),
+                speed = self._rng.uniform(45.0, 125.0)
+                self._flecks.append(
+                    InkFleck(
+                        x=float(center[0]),
+                        y=float(center[1]),
                         vx=math.cos(angle) * speed,
                         vy=math.sin(angle) * speed,
-                        radius=self._rng.uniform(2.5, 5.2),
-                        duration=self._rng.uniform(0.38, 0.70),
-                        color=self._rng.choice(colors),
+                        radius=self._rng.uniform(1.8, 3.4),
+                        duration=self._rng.uniform(0.30, 0.52),
+                        color=Palette.INK_RED,
                     )
                 )
-        self.shake_duration = 0.22
-        self.shake_timer = 0.22
-        self.shake_magnitude = 4.0
+        self.shake_duration = 0.16
+        self.shake_timer = 0.16
+        self.shake_magnitude = 3.0
+
+    def hit_progress(self, cell_rect: pygame.Rect) -> float:
+        stroke = self._strokes.get(self._rect_key(cell_rect))
+        if stroke is None or stroke.duration <= 0.0:
+            return 1.0
+        return max(0.0, min(1.0, stroke.elapsed / stroke.duration))
 
     def update(self, dt: float) -> None:
-        self.radar_angle = (self.radar_angle + dt * 1.45) % math.tau
         self.pulse_time += dt
-
         if self.shake_timer > 0.0:
             self.shake_timer = max(0.0, self.shake_timer - dt)
 
-        alive_flashes: list[FlashCell] = []
-        for flash in self._flashes:
-            flash.elapsed += dt
-            if flash.elapsed < flash.duration:
-                alive_flashes.append(flash)
-        self._flashes = alive_flashes
+        for key in list(self._strokes):
+            stroke = self._strokes[key]
+            stroke.elapsed += dt
+            if stroke.elapsed >= stroke.duration:
+                del self._strokes[key]
 
-        alive_ripples: list[Ripple] = []
-        for ripple in self._ripples:
-            ripple.elapsed += dt
-            if ripple.elapsed < ripple.duration:
-                alive_ripples.append(ripple)
-        self._ripples = alive_ripples
+        alive_rings: list[InkRing] = []
+        for ring in self._rings:
+            ring.elapsed += dt
+            if ring.elapsed < ring.duration:
+                alive_rings.append(ring)
+        self._rings = alive_rings
 
-        damping = math.exp(-3.4 * dt)
-        alive_particles: list[Particle] = []
-        for p in self._particles:
-            p.elapsed += dt
-            if p.elapsed < p.duration:
-                p.x += p.vx * dt
-                p.y += p.vy * dt
-                p.vx *= damping
-                p.vy *= damping
-                alive_particles.append(p)
-        self._particles = alive_particles
+        damping = math.exp(-4.0 * dt)
+        alive_flecks: list[InkFleck] = []
+        for fleck in self._flecks:
+            fleck.elapsed += dt
+            if fleck.elapsed < fleck.duration:
+                fleck.x += fleck.vx * dt
+                fleck.y += fleck.vy * dt
+                fleck.vx *= damping
+                fleck.vy *= damping
+                alive_flecks.append(fleck)
+        self._flecks = alive_flecks
 
     def shake_offset(self) -> tuple[int, int]:
         if self.shake_timer <= 0.0 or self.shake_duration <= 0.0:
@@ -147,50 +147,34 @@ class EffectManager:
         )
 
     def draw(self, surface: pygame.Surface) -> None:
-        for flash in self._flashes:
-            if flash.elapsed < 0.0:
+        for ring in self._rings:
+            if ring.elapsed < 0.0:
                 continue
-            alpha = int(170 * (1.0 - flash.elapsed / flash.duration))
+            progress = ring.elapsed / ring.duration
+            radius = max(2, int(ring.max_radius * (progress ** 0.7)))
+            alpha = int(165 * (1.0 - progress))
             if alpha <= 0:
                 continue
-            overlay = pygame.Surface(flash.rect.size, pygame.SRCALPHA)
-            pygame.draw.rect(overlay, (*flash.color, alpha), overlay.get_rect(), border_radius=6)
-            surface.blit(overlay, flash.rect.topleft)
-
-        for ripple in self._ripples:
-            if ripple.elapsed < 0.0:
-                continue
-            progress = ripple.elapsed / ripple.duration
-            radius = max(2, int(ripple.max_radius * (progress ** 0.72)))
-            alpha = int(210 * (1.0 - progress))
-            if alpha <= 0:
-                continue
-            diameter = radius * 2 + 6
+            diameter = radius * 2 + 4
             overlay = pygame.Surface((diameter, diameter), pygame.SRCALPHA)
-            pygame.draw.circle(
-                overlay,
-                (*ripple.color, alpha),
-                (diameter // 2, diameter // 2),
-                radius,
-                width=max(1, ripple.width),
-            )
-            surface.blit(overlay, (int(ripple.x) - diameter // 2, int(ripple.y) - diameter // 2))
+            pygame.draw.circle(overlay, (*ring.color, alpha), (diameter // 2, diameter // 2), radius, width=2)
+            surface.blit(overlay, (int(ring.x) - diameter // 2, int(ring.y) - diameter // 2))
 
-        for p in self._particles:
-            if p.elapsed < 0.0:
+        for fleck in self._flecks:
+            if fleck.elapsed < 0.0:
                 continue
-            progress = p.elapsed / p.duration
-            alpha = int(245 * (1.0 - progress))
-            radius = max(1, int(p.radius * (1.0 - 0.55 * progress)))
+            progress = fleck.elapsed / fleck.duration
+            alpha = int(200 * (1.0 - progress))
+            radius = max(1, int(fleck.radius * (1.0 - 0.5 * progress)))
             if alpha <= 0:
                 continue
             diameter = radius * 2 + 2
             overlay = pygame.Surface((diameter, diameter), pygame.SRCALPHA)
-            pygame.draw.circle(overlay, (*p.color, alpha), (radius + 1, radius + 1), radius)
-            surface.blit(overlay, (int(p.x) - radius - 1, int(p.y) - radius - 1))
+            pygame.draw.circle(overlay, (*fleck.color, alpha), (radius + 1, radius + 1), radius)
+            surface.blit(overlay, (int(fleck.x) - radius - 1, int(fleck.y) - radius - 1))
 
     def clear(self) -> None:
-        self._ripples.clear()
-        self._particles.clear()
-        self._flashes.clear()
+        self._rings.clear()
+        self._flecks.clear()
+        self._strokes.clear()
         self.shake_timer = 0.0

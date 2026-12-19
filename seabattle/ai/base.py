@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from enum import Enum
 import random
 
-from seabattle.core import Board, BoardView, Coord, place_fleet_randomly
+from seabattle.core import Board, BoardView, CellState, Coord, place_fleet_randomly
 
 Heatmap = list[list[float]]
 
@@ -21,6 +21,34 @@ def normalize_heatmap(heatmap: Heatmap) -> Heatmap:
     if peak <= 0.0:
         return [[0.0 for _ in row] for row in heatmap]
     return [[val / peak for val in row] for row in heatmap]
+
+
+def sunk_perimeter_coords(view: BoardView) -> set[tuple[int, int]]:
+    size = view.size
+    blocked: set[tuple[int, int]] = set()
+    for ship_cells in view.sunk_ships:
+        occupied = {(c.row, c.col) for c in ship_cells}
+        for cell in ship_cells:
+            r_min = cell.row - 1 if cell.row > 0 else 0
+            r_max = cell.row + 2 if cell.row + 2 < size else size
+            c_min = cell.col - 1 if cell.col > 0 else 0
+            c_max = cell.col + 2 if cell.col + 2 < size else size
+            for rr in range(r_min, r_max):
+                for cc in range(c_min, c_max):
+                    if (rr, cc) not in occupied:
+                        blocked.add((rr, cc))
+    return blocked
+
+
+def open_cell_grid(view: BoardView) -> list[list[bool]]:
+    size = view.size
+    cells = view.cells
+    unknown = CellState.UNKNOWN
+    perimeter = sunk_perimeter_coords(view)
+    return [
+        [cells[r][c] is unknown and (r, c) not in perimeter for c in range(size)]
+        for r in range(size)
+    ]
 
 
 class BotStrategy(ABC):

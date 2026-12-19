@@ -1,85 +1,92 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 
 import pygame
 
-WINDOW_WIDTH = 1280
-WINDOW_HEIGHT = 680
+from seabattle.core import Coord, Orientation
+
+BASE_WIDTH = 1440
+BASE_HEIGHT = 860
+DEFAULT_WIDTH = 1200
+DEFAULT_HEIGHT = 720
 FPS = 60
-CELL_SIZE = 40
+NOTEBOOK_STEP = 24
+CELL_SIZE = 48
 GRID_PIXELS = CELL_SIZE * 10
 
-HEADER_RECT = pygame.Rect(0, 0, WINDOW_WIDTH, 58)
-PLAYER_CARD_RECT = pygame.Rect(24, 72, 450, 474)
-PLAYER_GRID_RECT = pygame.Rect(60, 130, GRID_PIXELS, GRID_PIXELS)
-CENTER_CARD_RECT = pygame.Rect(490, 72, 300, 474)
-ENEMY_CARD_RECT = pygame.Rect(806, 72, 450, 474)
-ENEMY_GRID_RECT = pygame.Rect(842, 130, GRID_PIXELS, GRID_PIXELS)
-BOTTOM_BAR_RECT = pygame.Rect(24, 560, 1232, 100)
+SPREAD_RECT = pygame.Rect(40, 26, 1360, 808)
+SPINE_X = 720
+LEFT_MARGIN_X = 112
+RIGHT_MARGIN_X = 1328
+PLAYER_GRID_RECT = pygame.Rect(160, 146, GRID_PIXELS, GRID_PIXELS)
+ENEMY_GRID_RECT = pygame.Rect(800, 146, GRID_PIXELS, GRID_PIXELS)
+
+
+class Direction(str, Enum):
+    RIGHT = "right"
+    DOWN = "down"
+    LEFT = "left"
+    UP = "up"
+
+    def clockwise(self) -> Direction:
+        order = (Direction.RIGHT, Direction.DOWN, Direction.LEFT, Direction.UP)
+        idx = order.index(self)
+        return order[(idx + 1) % len(order)]
+
+    def resolve_placement(self, anchor: Coord, length: int) -> tuple[Coord, Orientation]:
+        if self is Direction.RIGHT:
+            return anchor, Orientation.HORIZONTAL
+        if self is Direction.DOWN:
+            return anchor, Orientation.VERTICAL
+        if self is Direction.LEFT:
+            return Coord(anchor.row, anchor.col - length + 1), Orientation.HORIZONTAL
+        return Coord(anchor.row - length + 1, anchor.col), Orientation.VERTICAL
 
 
 class Palette:
-    BG = (9, 17, 30)
-    BG_GRID = (14, 24, 42)
-    HEADER_BG = (12, 22, 39)
-    CARD_BG = (16, 27, 46)
-    CARD_INNER = (12, 21, 36)
-    CARD_BORDER = (30, 50, 80)
-    WATER = (13, 31, 54)
-    WATER_ALT = (15, 35, 60)
-    GRID_LINE = (26, 52, 84)
-    HOVER = (26, 62, 98)
-    SHIP_FILL = (43, 108, 176)
-    SHIP_HIGHLIGHT = (96, 165, 250)
-    SHIP_BORDER = (147, 197, 253)
-    SHIP_DECK = (28, 76, 128)
-    GHOST_OK = (16, 185, 129)
-    GHOST_BAD = (239, 68, 68)
-    MISS_RING = (118, 138, 164)
-    MISS_AUTO = (58, 76, 102)
-    HIT_FILL = (234, 88, 12)
-    HIT_CORE = (254, 215, 170)
-    SUNK_FILL = (127, 29, 29)
-    SUNK_BORDER = (239, 68, 68)
-    TEXT_PRIMARY = (226, 232, 240)
-    TEXT_SECONDARY = (148, 163, 184)
-    TEXT_MUTED = (100, 116, 139)
-    ACCENT_CYAN = (56, 189, 248)
-    ACCENT_AMBER = (245, 158, 11)
-    ACCENT_GREEN = (16, 185, 129)
-    ACCENT_RED = (239, 68, 68)
-    BTN_BG = (23, 38, 64)
-    BTN_HOVER = (33, 55, 92)
-    BTN_ACTIVE = (14, 116, 144)
-    BTN_DISABLED = (18, 28, 46)
-    BTN_BORDER = (46, 74, 112)
+    DESK = (44, 38, 34)
+    DESK_EDGE = (28, 24, 21)
+    PAPER = (247, 243, 232)
+    PAPER_SHADE = (229, 222, 206)
+    PAPER_GRID = (204, 221, 236)
+    PAPER_MARGIN = (228, 162, 162)
+    SPINE_DARK = (56, 50, 45)
+    SPINE_WIRE = (86, 82, 78)
+    INK_BLUE = (27, 68, 156)
+    INK_DARK = (24, 38, 72)
+    INK_MUTED = (92, 110, 138)
+    INK_RED = (196, 38, 38)
+    INK_GREEN = (22, 128, 68)
+    PENCIL = (88, 84, 78)
+    PENCIL_LIGHT = (148, 142, 132)
+    HIGHLIGHT_YELLOW = (253, 224, 71)
+    HIGHLIGHT_BLUE = (186, 218, 250)
+    HIGHLIGHT_GREEN = (164, 238, 198)
+    HIGHLIGHT_RED = (254, 198, 198)
 
 
 @dataclass(slots=True)
 class Fonts:
     title: pygame.font.Font
-    subtitle: pygame.font.Font
     heading: pygame.font.Font
     body: pygame.font.Font
     body_bold: pygame.font.Font
     small: pygame.font.Font
-    mono: pygame.font.Font
-    mono_small: pygame.font.Font
-    mono_bold: pygame.font.Font
+    coord: pygame.font.Font
+    tiny: pygame.font.Font
 
 
 def load_fonts() -> Fonts:
-    sans = "segoeui,arial,dejavusans"
-    mono = "consolas,couriernew,dejavusansmono"
+    hand = "segoeprint,inkfree,bradleyhanditc,dejavusans"
+    mono = "consolas,segoeui,arial,dejavusans"
     return Fonts(
-        title=pygame.font.SysFont(sans, 21, bold=True),
-        subtitle=pygame.font.SysFont(mono, 11, bold=True),
-        heading=pygame.font.SysFont(sans, 16, bold=True),
-        body=pygame.font.SysFont(sans, 14),
-        body_bold=pygame.font.SysFont(sans, 14, bold=True),
-        small=pygame.font.SysFont(sans, 12),
-        mono=pygame.font.SysFont(mono, 13, bold=True),
-        mono_small=pygame.font.SysFont(mono, 11),
-        mono_bold=pygame.font.SysFont(mono, 15, bold=True),
+        title=pygame.font.SysFont(hand, 46, bold=True),
+        heading=pygame.font.SysFont(hand, 23, bold=True),
+        body=pygame.font.SysFont(hand, 16),
+        body_bold=pygame.font.SysFont(hand, 16, bold=True),
+        small=pygame.font.SysFont(hand, 13),
+        coord=pygame.font.SysFont(mono, 15, bold=True),
+        tiny=pygame.font.SysFont(mono, 12),
     )

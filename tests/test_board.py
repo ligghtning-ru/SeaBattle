@@ -87,7 +87,7 @@ def test_combat_miss_hit_already_shot_and_out_of_bounds() -> None:
 
 
 def test_sinking_interior_ship_reveals_perimeter_without_counting_as_fired() -> None:
-    board = Board()
+    board = Board(auto_reveal_perimeter=True)
     ship = board.place_ship(2, Coord(4, 4), Orientation.HORIZONTAL)
 
     board.receive_shot(Coord(4, 4))
@@ -109,7 +109,7 @@ def test_sinking_interior_ship_reveals_perimeter_without_counting_as_fired() -> 
 
 
 def test_sinking_corner_ship_only_reveals_in_bounds_perimeter() -> None:
-    board = Board()
+    board = Board(auto_reveal_perimeter=True)
     board.place_ship(2, Coord(0, 0), Orientation.HORIZONTAL)
 
     board.receive_shot(Coord(0, 0))
@@ -122,6 +122,24 @@ def test_sinking_corner_ship_only_reveals_in_bounds_perimeter() -> None:
         Coord(1, 1),
         Coord(1, 2),
     }
+
+
+def test_default_board_does_not_auto_reveal_perimeter_around_sunk_ship() -> None:
+    board = Board()
+    ship = board.place_ship(2, Coord(4, 4), Orientation.HORIZONTAL)
+
+    board.receive_shot(Coord(4, 4))
+    outcome, sunk_ship, revealed = board.receive_shot(Coord(4, 5))
+
+    assert outcome is ShotOutcome.SUNK
+    assert sunk_ship is ship
+    assert revealed == ()
+
+    for cell in ship.perimeter(board.size):
+        assert board.cell_state(cell, reveal_ships=False) is CellState.UNKNOWN
+
+    miss_outcome, _, _ = board.receive_shot(Coord(4, 3))
+    assert miss_outcome is ShotOutcome.MISS
 
 
 def test_public_view_and_serialization_respect_fog_of_war() -> None:

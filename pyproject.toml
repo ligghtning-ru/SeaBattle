@@ -5,12 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "seabattle"
 version = "2.0.0"
-description = "Tactical SeaBattle game with probabilistic AI and live heatmap visualization"
+description = "Pen-and-paper SeaBattle with probabilistic AI, live heatmaps, and a bot arena"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "pygame-ce>=2.5",
 ]
+
+[project.scripts]
+seabattle = "seabattle.ui:run_app"
 
 [project.optional-dependencies]
 dev = [

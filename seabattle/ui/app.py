@@ -419,7 +419,7 @@ class SeaBattleApp:
             outcome = "hit"
         else:
             outcome = "miss"
-        return f"#{rec.turn}  {who} shot {rec.coord.to_label()} — {outcome}"
+        return f"#{rec.turn}  {who} shot {rec.coord.to_label()}: {outcome}"
 
     def toggle_heatmap(self) -> bool:
         allowed = self.screen_mode is ScreenMode.ARENA or (

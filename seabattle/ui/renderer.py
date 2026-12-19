@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pygame
 
-from seabattle.ai import BotDifficulty
+from seabattle.ai import BotDifficulty, Heatmap
 from seabattle.core import (
     COL_LABELS,
     Board,
@@ -17,6 +17,7 @@ from seabattle.core import (
 from .effects import EffectManager
 from .sketch import (
     build_notebook_spread,
+    draw_heatmap_overlay,
     sketch_ghost_ship,
     sketch_highlighter,
     sketch_hit,
@@ -97,6 +98,8 @@ class NotebookRenderer:
         setup_buttons: list[InkButton],
         start_button: InkButton,
         finish_buttons: list[InkButton],
+        heatmap_button: InkButton,
+        heatmap: Heatmap | None,
         selected_length: int | None,
         placement_direction: Direction,
         player_hover: Coord | None,
@@ -116,12 +119,7 @@ class NotebookRenderer:
         sketch_underline(surface, PLAYER_GRID_RECT.left, PLAYER_GRID_RECT.left + left_title.get_width() + 8, 97, Palette.INK_BLUE, seed=31, double=True)
 
         status_text, status_color, status_fill = self._status_badge(engine, bot_thinking, effects.pulse_time)
-        badge_rect = pygame.Rect(PLAYER_GRID_RECT.right - 220, 62, 220, 36)
-        pygame.draw.rect(surface, Palette.CARD_SHADOW, badge_rect.move(3, 3), border_radius=3)
-        pygame.draw.rect(surface, status_fill, badge_rect, border_radius=3)
-        sketch_rect(surface, badge_rect, status_color, width=2, seed=55, overshoot=1)
-        status_surf = self.fonts.body_bold.render(status_text, True, status_color)
-        surface.blit(status_surf, status_surf.get_rect(center=badge_rect.center))
+        self._draw_status_badge(surface, PLAYER_GRID_RECT.right - 220, 62, 220, status_text, status_color, status_fill)
 
         right_title = self.fonts.heading.render("Opponent", True, Palette.INK_DARK)
         surface.blit(right_title, (ENEMY_GRID_RECT.left, 58))
@@ -145,6 +143,7 @@ class NotebookRenderer:
             last_shot=last_bot_shot,
             effects=effects,
             board_seed=100,
+            heatmap=heatmap if engine.phase is not GamePhase.SETUP else None,
         )
 
         can_fire = engine.phase is GamePhase.PLAYING and engine.current_turn is PlayerId.PLAYER_ONE
@@ -153,6 +152,7 @@ class NotebookRenderer:
             grid_rect=ENEMY_GRID_RECT,
             board=enemy_board,
             reveal_ships=reveal_enemy,
+            faded_ships=reveal_enemy,
             is_setup=False,
             selected_length=None,
             placement_direction=placement_direction,
@@ -161,11 +161,163 @@ class NotebookRenderer:
             last_shot=last_player_shot,
             effects=effects,
             board_seed=200,
+            heatmap=None,
         )
 
-        self._draw_left_footer(surface, engine, setup_buttons, mouse_pos)
+        self._draw_left_footer(surface, engine, setup_buttons, heatmap_button, mouse_pos)
         self._draw_right_footer(surface, engine, start_button, finish_buttons, mouse_pos)
         effects.draw(surface)
+
+    def draw_arena(
+        self,
+        surface: pygame.Surface,
+        engine: GameEngine,
+        diff_one: BotDifficulty,
+        diff_two: BotDifficulty,
+        arena_wins: list[int],
+        arena_paused: bool,
+        effects: EffectManager,
+        mouse_pos: tuple[int, int],
+        utility_buttons: list[InkButton],
+        setup_left_buttons: list[InkButton],
+        setup_right_buttons: list[InkButton],
+        play_left_buttons: list[InkButton],
+        play_right_buttons: list[InkButton],
+        finish_right_buttons: list[InkButton],
+        bot_one_heatmap: Heatmap | None,
+        bot_two_heatmap: Heatmap | None,
+        last_bot_one_shot: Coord | None,
+        last_bot_two_shot: Coord | None,
+    ) -> None:
+        surface.blit(self._spread, (0, 0))
+
+        board_one = engine.board_for(PlayerId.PLAYER_ONE)
+        board_two = engine.board_for(PlayerId.PLAYER_TWO)
+
+        left_title = self.fonts.heading.render("Bot 1", True, Palette.INK_DARK)
+        surface.blit(left_title, (PLAYER_GRID_RECT.left, 58))
+        d1_tag = self.fonts.small.render(f"({DIFFICULTY_LABELS[diff_one]})", True, Palette.PENCIL)
+        surface.blit(d1_tag, (PLAYER_GRID_RECT.left + left_title.get_width() + 10, 72))
+        sketch_underline(surface, PLAYER_GRID_RECT.left, PLAYER_GRID_RECT.left + left_title.get_width() + 8, 97, Palette.INK_BLUE, seed=41, double=True)
+
+        status_text, status_color, status_fill = self._arena_status_badge(engine, diff_one, diff_two, arena_paused)
+        self._draw_status_badge(surface, PLAYER_GRID_RECT.right - 220, 62, 220, status_text, status_color, status_fill)
+
+        right_title = self.fonts.heading.render("Bot 2", True, Palette.INK_DARK)
+        surface.blit(right_title, (ENEMY_GRID_RECT.left, 58))
+        d2_tag = self.fonts.small.render(f"({DIFFICULTY_LABELS[diff_two]})", True, Palette.PENCIL)
+        surface.blit(d2_tag, (ENEMY_GRID_RECT.left + right_title.get_width() + 10, 72))
+        sketch_underline(surface, ENEMY_GRID_RECT.left, ENEMY_GRID_RECT.left + right_title.get_width() + 8, 97, Palette.INK_BLUE, seed=43, double=True)
+
+        for button in utility_buttons:
+            button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+
+        self._draw_board(
+            surface=surface,
+            grid_rect=PLAYER_GRID_RECT,
+            board=board_one,
+            reveal_ships=True,
+            is_setup=False,
+            selected_length=None,
+            placement_direction=Direction.RIGHT,
+            hover_coord=None,
+            can_fire=False,
+            last_shot=last_bot_two_shot,
+            effects=effects,
+            board_seed=100,
+            heatmap=bot_two_heatmap,
+        )
+
+        self._draw_board(
+            surface=surface,
+            grid_rect=ENEMY_GRID_RECT,
+            board=board_two,
+            reveal_ships=True,
+            is_setup=False,
+            selected_length=None,
+            placement_direction=Direction.RIGHT,
+            hover_coord=None,
+            can_fire=False,
+            last_shot=last_bot_one_shot,
+            effects=effects,
+            board_seed=200,
+            heatmap=bot_one_heatmap,
+        )
+
+        if engine.phase is GamePhase.SETUP:
+            p1_label = self.fonts.small.render("Pick Bot 1:", True, Palette.PENCIL)
+            surface.blit(p1_label, (PLAYER_GRID_RECT.left, 650))
+            for button in setup_left_buttons:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+            if sum(arena_wins) > 0:
+                score_note = self.fonts.small.render(
+                    f"Score: {arena_wins[0]} - {arena_wins[1]}",
+                    True,
+                    Palette.INK_DARK,
+                )
+                surface.blit(score_note, (520, 746))
+
+            p2_label = self.fonts.small.render("Pick Bot 2:", True, Palette.PENCIL)
+            surface.blit(p2_label, (ENEMY_GRID_RECT.left, 650))
+            for button in setup_right_buttons:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+        elif engine.phase is GamePhase.PLAYING:
+            self._draw_ship_strip(surface, PLAYER_GRID_RECT.left, 658, board_one, seed_base=500)
+            left_stat = self.fonts.body.render(
+                f"Bot 2 shots: {board_one.fired_shots_count}  ·  {arena_wins[0]}-{arena_wins[1]}",
+                True,
+                Palette.INK_DARK,
+            )
+            surface.blit(left_stat, (PLAYER_GRID_RECT.left, 746))
+            for button in play_left_buttons:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+
+            self._draw_ship_strip(surface, ENEMY_GRID_RECT.left, 658, board_two, seed_base=600)
+            right_stat = self.fonts.small.render(f"Bot 1 shots: {board_two.fired_shots_count}", True, Palette.INK_DARK)
+            surface.blit(right_stat, (ENEMY_GRID_RECT.left, 710))
+            for button in play_right_buttons:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+        else:
+            self._draw_ship_strip(surface, PLAYER_GRID_RECT.left, 658, board_one, seed_base=500)
+            left_stat = self.fonts.body.render(f"Bot 2 shots: {board_one.fired_shots_count}", True, Palette.INK_DARK)
+            surface.blit(left_stat, (PLAYER_GRID_RECT.left, 746))
+            for button in play_left_buttons:
+                button.draw(surface, self.fonts.small, self.fonts.tiny, button.contains(mouse_pos))
+
+            if engine.winner is PlayerId.PLAYER_ONE:
+                winner_text = f"{DIFFICULTY_LABELS[diff_one]} (Bot 1) wins in {board_two.fired_shots_count} shots!"
+            else:
+                winner_text = f"{DIFFICULTY_LABELS[diff_two]} (Bot 2) wins in {board_one.fired_shots_count} shots!"
+            win_surf = self.fonts.heading.render(winner_text, True, Palette.INK_GREEN)
+            surface.blit(win_surf, (ENEMY_GRID_RECT.left, 650))
+
+            score_surf = self.fonts.body.render(
+                f"{DIFFICULTY_LABELS[diff_one]}  {arena_wins[0]} - {arena_wins[1]}  {DIFFICULTY_LABELS[diff_two]}",
+                True,
+                Palette.INK_DARK,
+            )
+            surface.blit(score_surf, (ENEMY_GRID_RECT.left, 692))
+            for button in finish_right_buttons:
+                button.draw(surface, self.fonts.body_bold, self.fonts.tiny, button.contains(mouse_pos))
+
+        effects.draw(surface)
+
+    def _draw_status_badge(
+        self,
+        surface: pygame.Surface,
+        x: int,
+        y: int,
+        width: int,
+        text: str,
+        color: tuple[int, int, int],
+        fill: tuple[int, int, int],
+    ) -> None:
+        badge_rect = pygame.Rect(x, y, width, 36)
+        pygame.draw.rect(surface, Palette.CARD_SHADOW, badge_rect.move(3, 3), border_radius=3)
+        pygame.draw.rect(surface, fill, badge_rect, border_radius=3)
+        sketch_rect(surface, badge_rect, color, width=2, seed=55, overshoot=1)
+        status_surf = self.fonts.body_bold.render(text, True, color)
+        surface.blit(status_surf, status_surf.get_rect(center=badge_rect.center))
 
     def _draw_board(
         self,
@@ -181,6 +333,8 @@ class NotebookRenderer:
         last_shot: Coord | None,
         effects: EffectManager,
         board_seed: int,
+        heatmap: Heatmap | None,
+        faded_ships: bool = False,
     ) -> None:
         for col in range(board.size):
             col_surf = self.fonts.coord.render(COL_LABELS[col], True, Palette.PENCIL)
@@ -209,10 +363,21 @@ class NotebookRenderer:
                 if ship.is_sunk:
                     sketch_ship(surface, grid_rect, ship, cell_size=CELL_SIZE, sunk=True)
                 else:
-                    sketch_ship(surface, grid_rect, ship, cell_size=CELL_SIZE, faded=(board_seed == 200))
+                    sketch_ship(surface, grid_rect, ship, cell_size=CELL_SIZE, faded=faded_ships)
         else:
             for ship in board.sunk_ships:
                 sketch_ship(surface, grid_rect, ship, cell_size=CELL_SIZE, sunk=True)
+
+        if heatmap is not None:
+            draw_heatmap_overlay(
+                surface=surface,
+                grid_rect=grid_rect,
+                heatmap=heatmap,
+                board=board,
+                font=self.fonts.tiny,
+                reveal_ships=reveal_ships,
+                cell_size=CELL_SIZE,
+            )
 
         if is_setup and hover_coord is not None:
             existing = board.ship_at(hover_coord)
@@ -303,6 +468,7 @@ class NotebookRenderer:
         surface: pygame.Surface,
         engine: GameEngine,
         setup_buttons: list[InkButton],
+        heatmap_button: InkButton,
         mouse_pos: tuple[int, int],
     ) -> None:
         if engine.phase is GamePhase.SETUP:
@@ -314,6 +480,7 @@ class NotebookRenderer:
         self._draw_ship_strip(surface, PLAYER_GRID_RECT.left, 658, player_board, seed_base=500)
         stat = self.fonts.body.render(f"Bot shots: {player_board.fired_shots_count}", True, Palette.INK_DARK)
         surface.blit(stat, (PLAYER_GRID_RECT.left, 746))
+        heatmap_button.draw(surface, self.fonts.small, self.fonts.tiny, heatmap_button.contains(mouse_pos))
 
     def _draw_right_footer(
         self,
@@ -406,3 +573,22 @@ class NotebookRenderer:
             dots = "." * (int(pulse_time * 2.5) % 3 + 1)
             return (f"Bot is thinking{dots}", Palette.INK_DARK, Palette.STICKY_YELLOW)
         return ("Your turn", Palette.INK_GREEN, Palette.STICKY_GREEN)
+
+    @staticmethod
+    def _arena_status_badge(
+        engine: GameEngine,
+        diff_one: BotDifficulty,
+        diff_two: BotDifficulty,
+        paused: bool,
+    ) -> tuple[str, tuple[int, int, int], tuple[int, int, int]]:
+        if engine.phase is GamePhase.SETUP:
+            return ("Ready", Palette.INK_BLUE, Palette.CARD_PAPER)
+        if engine.phase is GamePhase.FINISHED:
+            if engine.winner is PlayerId.PLAYER_ONE:
+                return (f"{DIFFICULTY_LABELS[diff_one]} wins!", Palette.INK_GREEN, Palette.STICKY_GREEN)
+            return (f"{DIFFICULTY_LABELS[diff_two]} wins!", Palette.INK_GREEN, Palette.STICKY_GREEN)
+        if paused:
+            return ("Paused", Palette.INK_DARK, Palette.STICKY_YELLOW)
+        if engine.current_turn is PlayerId.PLAYER_ONE:
+            return ("Bot 1 turn", Palette.INK_BLUE, Palette.STICKY_BLUE)
+        return ("Bot 2 turn", Palette.INK_DARK, Palette.STICKY_YELLOW)

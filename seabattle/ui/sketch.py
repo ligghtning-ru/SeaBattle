@@ -5,7 +5,8 @@ import random
 
 import pygame
 
-from seabattle.core import Ship
+from seabattle.ai import Heatmap, normalize_heatmap
+from seabattle.core import Board, CellState, Coord, Ship
 
 from .theme import (
     BASE_HEIGHT,
@@ -378,6 +379,96 @@ def sketch_title_doodle(surface: pygame.Surface, area: pygame.Rect) -> None:
     for bx_bird, by_bird in ((area.left + 88, area.top + 48), (area.left + 126, area.top + 36), (area.right - 98, area.top + 54)):
         pygame.draw.arc(surface, Palette.PENCIL, pygame.Rect(bx_bird - 12, by_bird - 4, 12, 10), 0.2, 2.7, 1)
         pygame.draw.arc(surface, Palette.PENCIL, pygame.Rect(bx_bird, by_bird - 4, 12, 10), 0.4, 2.9, 1)
+
+
+def _lerp_color(
+    c1: tuple[int, int, int],
+    c2: tuple[int, int, int],
+    t: float,
+) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * t),
+        int(c1[1] + (c2[1] - c1[1]) * t),
+        int(c1[2] + (c2[2] - c1[2]) * t),
+    )
+
+
+def draw_heatmap_overlay(
+    surface: pygame.Surface,
+    grid_rect: pygame.Rect,
+    heatmap: Heatmap,
+    board: Board,
+    font: pygame.font.Font,
+    reveal_ships: bool,
+    cell_size: int = CELL_SIZE,
+) -> None:
+    total = sum(val for row in heatmap for val in row)
+    if total <= 0.0:
+        return
+
+    norm = normalize_heatmap(heatmap)
+    lemon = (254, 249, 195)
+    amber = (253, 224, 71)
+    orange = (251, 146, 60)
+    coral = (239, 68, 68)
+
+    for r in range(board.size):
+        row_raw = heatmap[r]
+        row_norm = norm[r]
+        for c in range(board.size):
+            raw = row_raw[c]
+            if raw <= 0.0:
+                continue
+            coord = Coord(r, c)
+            if board.cell_state(coord, reveal_ships=False) is not CellState.UNKNOWN:
+                continue
+
+            t = row_norm[c]
+            if t < 0.35:
+                color = lemon
+                alpha = int(65 + 75 * (t / 0.35))
+            elif t < 0.72:
+                color = _lerp_color(amber, orange, (t - 0.35) / 0.37)
+                alpha = int(130 + 35 * ((t - 0.35) / 0.37))
+            else:
+                color = _lerp_color(orange, coral, (t - 0.72) / 0.28)
+                alpha = int(165 + 25 * ((t - 0.72) / 0.28))
+
+            cell_rect = pygame.Rect(
+                grid_rect.left + c * cell_size,
+                grid_rect.top + r * cell_size,
+                cell_size,
+                cell_size,
+            )
+            fill_rect = cell_rect.inflate(-4, -4)
+            overlay = pygame.Surface(fill_rect.size, pygame.SRCALPHA)
+            pygame.draw.rect(overlay, (*color, alpha), overlay.get_rect(), border_radius=3)
+            surface.blit(overlay, fill_rect.topleft)
+
+            if t >= 0.999:
+                arm = 8
+                l, top, rt, b = fill_rect.left, fill_rect.top, fill_rect.right, fill_rect.bottom
+                pygame.draw.line(surface, Palette.INK_RED, (l, top), (l + arm, top), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (l, top), (l, top + arm), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (rt, top), (rt - arm, top), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (rt, top), (rt, top + arm), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (l, b), (l + arm, b), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (l, b), (l, b - arm), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (rt, b), (rt - arm, b), 2)
+                pygame.draw.line(surface, Palette.INK_RED, (rt, b), (rt, b - arm), 2)
+
+            pct = (raw / total) * 100.0
+            label = f"{pct:.0f}%" if pct >= 1.0 else "<1%"
+            label_surf = font.render(label, True, Palette.INK_DARK)
+            if reveal_ships and board.ship_at(coord) is not None:
+                label_rect = label_surf.get_rect(bottomright=(cell_rect.right - 4, cell_rect.bottom - 3))
+                backing = pygame.Surface((label_rect.width + 4, label_rect.height + 2), pygame.SRCALPHA)
+                backing.fill((*Palette.CARD_PAPER, 195))
+                surface.blit(backing, (label_rect.x - 2, label_rect.y - 1))
+                surface.blit(label_surf, label_rect)
+            else:
+                surface.blit(label_surf, label_surf.get_rect(center=cell_rect.center))
 
 
 def build_notebook_spread() -> pygame.Surface:

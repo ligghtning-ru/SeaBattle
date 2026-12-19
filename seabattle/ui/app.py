@@ -9,7 +9,7 @@ import sys
 
 import pygame
 
-from seabattle.ai import BotDifficulty, BotStrategy, create_bot, place_fleet_tactically
+from seabattle.ai import BotDifficulty, BotStrategy, Heatmap, create_bot, place_fleet_tactically
 from seabattle.core import (
     Coord,
     GameEngine,
@@ -39,7 +39,6 @@ from .theme import (
 )
 from .widgets import InkButton
 
-
 BOT_THINK_RANGE: dict[BotDifficulty, tuple[float, float]] = {
     BotDifficulty.EASY: (0.35, 0.60),
     BotDifficulty.CLASSIC_V1: (0.55, 0.90),
@@ -47,10 +46,18 @@ BOT_THINK_RANGE: dict[BotDifficulty, tuple[float, float]] = {
     BotDifficulty.HARD: (1.05, 1.65),
 }
 
+ARENA_SPEEDS: tuple[tuple[str, float], ...] = (
+    ("1x", 0.42),
+    ("3x", 0.14),
+    ("10x", 0.045),
+    ("Max", 0.01),
+)
+
 
 class ScreenMode(str, Enum):
     MENU = "menu"
     GAME = "game"
+    ARENA = "arena"
 
 
 class SeaBattleApp:
@@ -84,6 +91,22 @@ class SeaBattleApp:
         self.bot_timer = 0.0
         self.last_player_shot: Coord | None = None
         self.last_bot_shot: Coord | None = None
+
+        self.show_heatmap = False
+        self._heatmap_cache: dict[PlayerId, Heatmap | None] = {
+            PlayerId.PLAYER_ONE: None,
+            PlayerId.PLAYER_TWO: None,
+        }
+
+        self.arena_diff_one = BotDifficulty.CLASSIC_V1
+        self.arena_diff_two = BotDifficulty.HARD
+        self.arena_bot_one: BotStrategy = create_bot(self.arena_diff_one)
+        self.arena_bot_two: BotStrategy = create_bot(self.arena_diff_two)
+        self.arena_speed_index = 1
+        self.arena_paused = False
+        self.arena_timer = 0.0
+        self.arena_wins: list[int] = [0, 0]
+
         self.running = True
         self.mouse_pos: tuple[int, int] = (0, 0)
 
@@ -114,13 +137,19 @@ class SeaBattleApp:
             ),
         }
         self._menu_play_button = InkButton(
-            pygame.Rect(800, 562, 224, 58),
+            pygame.Rect(800, 562, 160, 58),
             "Play",
             highlight=Palette.STICKY_GREEN,
             seed=55,
         )
+        self._menu_arena_button = InkButton(
+            pygame.Rect(976, 562, 168, 58),
+            "Bot vs Bot",
+            highlight=Palette.STICKY_YELLOW,
+            seed=57,
+        )
         self._menu_quit_button = InkButton(
-            pygame.Rect(1048, 562, 140, 58),
+            pygame.Rect(1160, 562, 112, 58),
             "Quit",
             seed=66,
         )
@@ -162,6 +191,64 @@ class SeaBattleApp:
             seed=92,
         )
 
+        self._heatmap_button = InkButton(
+            pygame.Rect(472, 738, 168, 40),
+            "Bot heatmap [H]",
+            highlight=Palette.STICKY_YELLOW,
+            seed=95,
+        )
+
+        self._arena_bot1_buttons: dict[BotDifficulty, InkButton] = {
+            BotDifficulty.EASY: InkButton(pygame.Rect(160, 682, 102, 40), "Easy", seed=121),
+            BotDifficulty.CLASSIC_V1: InkButton(pygame.Rect(270, 682, 128, 40), "Classic v1", seed=122),
+            BotDifficulty.MEDIUM: InkButton(pygame.Rect(406, 682, 114, 40), "Medium", seed=123),
+            BotDifficulty.HARD: InkButton(pygame.Rect(528, 682, 112, 40), "Hard", seed=124),
+        }
+        self._arena_bot2_buttons: dict[BotDifficulty, InkButton] = {
+            BotDifficulty.EASY: InkButton(pygame.Rect(800, 682, 102, 40), "Easy", seed=131),
+            BotDifficulty.CLASSIC_V1: InkButton(pygame.Rect(910, 682, 128, 40), "Classic v1", seed=132),
+            BotDifficulty.MEDIUM: InkButton(pygame.Rect(1046, 682, 114, 40), "Medium", seed=133),
+            BotDifficulty.HARD: InkButton(pygame.Rect(1168, 682, 112, 40), "Hard", seed=134),
+        }
+        self._arena_shuffle_button = InkButton(pygame.Rect(160, 736, 168, 42), "Shuffle fleets", seed=141)
+        self._arena_setup_heat_button = InkButton(
+            pygame.Rect(340, 736, 156, 42),
+            "Heatmap [H]",
+            highlight=Palette.STICKY_YELLOW,
+            seed=142,
+        )
+        self._arena_start_button = InkButton(
+            pygame.Rect(800, 736, 172, 44),
+            "Start duel",
+            highlight=Palette.STICKY_GREEN,
+            seed=143,
+        )
+        self._arena_setup_speed_buttons: list[InkButton] = [
+            InkButton(pygame.Rect(998, 738, 62, 40), "1x", seed=151),
+            InkButton(pygame.Rect(1066, 738, 62, 40), "3x", seed=152),
+            InkButton(pygame.Rect(1134, 738, 68, 40), "10x", seed=153),
+            InkButton(pygame.Rect(1208, 738, 72, 40), "Max", seed=154),
+        ]
+
+        self._arena_pause_button = InkButton(pygame.Rect(800, 738, 88, 40), "Pause", seed=161)
+        self._arena_step_button = InkButton(pygame.Rect(894, 738, 62, 40), "Step", seed=162)
+        self._arena_play_speed_buttons: list[InkButton] = [
+            InkButton(pygame.Rect(968, 738, 44, 40), "1x", seed=171),
+            InkButton(pygame.Rect(1018, 738, 44, 40), "3x", seed=172),
+            InkButton(pygame.Rect(1068, 738, 50, 40), "10x", seed=173),
+            InkButton(pygame.Rect(1124, 738, 54, 40), "Max", seed=174),
+        ]
+        self._arena_setup_button = InkButton(pygame.Rect(1190, 738, 90, 40), "Setup", seed=175)
+
+        self._arena_rematch_button = InkButton(
+            pygame.Rect(800, 736, 152, 44),
+            "Rematch",
+            highlight=Palette.STICKY_GREEN,
+            seed=181,
+        )
+        self._arena_change_button = InkButton(pygame.Rect(966, 736, 160, 44), "Change bots", seed=182)
+        self._arena_finish_menu_button = InkButton(pygame.Rect(1140, 736, 140, 44), "Menu", seed=183)
+
     def _viewport(self) -> tuple[float, int, int, int, int]:
         win_w, win_h = self.screen.get_size()
         if win_w <= 0 or win_h <= 0:
@@ -177,9 +264,7 @@ class SeaBattleApp:
         scale, offset_x, offset_y, _, _ = self._viewport()
         if scale <= 0.0:
             return pos
-        cx = int((pos[0] - offset_x) / scale)
-        cy = int((pos[1] - offset_y) / scale)
-        return (cx, cy)
+        return (int((pos[0] - offset_x) / scale), int((pos[1] - offset_y) / scale))
 
     def toggle_fullscreen(self) -> bool:
         try:
@@ -236,6 +321,44 @@ class SeaBattleApp:
         self.sound.play("click")
         return self.placement_direction
 
+    def toggle_heatmap(self) -> bool:
+        self.show_heatmap = not self.show_heatmap
+        self.refresh_heatmaps()
+        self.sound.play("click")
+        return self.show_heatmap
+
+    def refresh_heatmaps(self) -> None:
+        if not self.show_heatmap:
+            self._heatmap_cache[PlayerId.PLAYER_ONE] = None
+            self._heatmap_cache[PlayerId.PLAYER_TWO] = None
+            return
+
+        if self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP:
+            self._heatmap_cache[PlayerId.PLAYER_ONE] = None
+            self._heatmap_cache[PlayerId.PLAYER_TWO] = self.bot.compute_heatmap(
+                self.engine.opponent_view(PlayerId.PLAYER_TWO)
+            )
+            return
+
+        if self.screen_mode is ScreenMode.ARENA:
+            self._heatmap_cache[PlayerId.PLAYER_ONE] = self.arena_bot_one.compute_heatmap(
+                self.engine.opponent_view(PlayerId.PLAYER_ONE)
+            )
+            self._heatmap_cache[PlayerId.PLAYER_TWO] = self.arena_bot_two.compute_heatmap(
+                self.engine.opponent_view(PlayerId.PLAYER_TWO)
+            )
+            return
+
+        self._heatmap_cache[PlayerId.PLAYER_ONE] = None
+        self._heatmap_cache[PlayerId.PLAYER_TWO] = None
+
+    def current_bot_heatmap(self) -> Heatmap | None:
+        if not self.show_heatmap:
+            return None
+        if self._heatmap_cache[PlayerId.PLAYER_TWO] is None:
+            self.refresh_heatmaps()
+        return self._heatmap_cache[PlayerId.PLAYER_TWO]
+
     def set_difficulty(self, difficulty: BotDifficulty) -> bool:
         if self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP:
             return False
@@ -255,16 +378,120 @@ class SeaBattleApp:
         self.last_player_shot = None
         self.last_bot_shot = None
         self.effects.clear()
+        self.refresh_heatmaps()
         self.sound.play("click")
+
+    def enter_arena(self, *, reset_score: bool = True) -> None:
+        self.screen_mode = ScreenMode.ARENA
+        if reset_score:
+            self.arena_wins = [0, 0]
+        self.arena_paused = False
+        self.arena_timer = 0.0
+        self.shuffle_arena_fleets()
+        self.sound.play("click")
+
+    def set_arena_bot(self, slot: int, difficulty: BotDifficulty) -> bool:
+        if self.screen_mode is not ScreenMode.ARENA or self.engine.phase is not GamePhase.SETUP:
+            return False
+        changed = False
+        if slot == 1 and difficulty is not self.arena_diff_one:
+            self.arena_diff_one = difficulty
+            changed = True
+        elif slot == 2 and difficulty is not self.arena_diff_two:
+            self.arena_diff_two = difficulty
+            changed = True
+        if changed:
+            self.arena_wins = [0, 0]
+            self.shuffle_arena_fleets()
+            self.sound.play("click")
+        return True
+
+    def shuffle_arena_fleets(self) -> None:
+        self.engine.reset()
+        self.arena_bot_one = create_bot(self.arena_diff_one)
+        self.arena_bot_two = create_bot(self.arena_diff_two)
+        self.arena_bot_one.place_fleet(self.engine.board_for(PlayerId.PLAYER_ONE))
+        self.arena_bot_two.place_fleet(self.engine.board_for(PlayerId.PLAYER_TWO))
+        self.last_player_shot = None
+        self.last_bot_shot = None
+        self.effects.clear()
+        self.refresh_heatmaps()
+
+    def start_arena_duel(self) -> bool:
+        if self.screen_mode is not ScreenMode.ARENA or self.engine.phase is not GamePhase.SETUP:
+            return False
+        p1 = self.engine.board_for(PlayerId.PLAYER_ONE)
+        p2 = self.engine.board_for(PlayerId.PLAYER_TWO)
+        if not (p1.is_fleet_complete and p2.is_fleet_complete):
+            self.shuffle_arena_fleets()
+        self.arena_bot_one.reset()
+        self.arena_bot_two.reset()
+        starter = PlayerId.PLAYER_ONE if (sum(self.arena_wins) % 2 == 0) else PlayerId.PLAYER_TWO
+        self.engine.start_game(starting_player=starter)
+        self.arena_paused = False
+        self.arena_timer = 0.05
+        self.last_player_shot = None
+        self.last_bot_shot = None
+        self.effects.clear()
+        self.refresh_heatmaps()
+        self.sound.play("place")
+        return True
+
+    def rematch_arena(self) -> None:
+        self.shuffle_arena_fleets()
+        self.start_arena_duel()
+
+    def toggle_arena_pause(self) -> bool:
+        if self.screen_mode is ScreenMode.ARENA and self.engine.phase is GamePhase.PLAYING:
+            self.arena_paused = not self.arena_paused
+            self.sound.play("click")
+        return self.arena_paused
+
+    def set_arena_speed(self, index: int) -> None:
+        self.arena_speed_index = max(0, min(len(ARENA_SPEEDS) - 1, index))
+        self.sound.play("click")
+
+    def step_arena_shot(self) -> ShotRecord | None:
+        if self.screen_mode is not ScreenMode.ARENA or self.engine.phase is not GamePhase.PLAYING:
+            return None
+
+        active = self.engine.current_turn
+        bot = self.arena_bot_one if active is PlayerId.PLAYER_ONE else self.arena_bot_two
+        target_grid = ENEMY_GRID_RECT if active is PlayerId.PLAYER_ONE else PLAYER_GRID_RECT
+
+        coord = bot.choose_shot(self.engine.opponent_view(active))
+        record = self.engine.fire(active, coord)
+        if record.outcome in (ShotOutcome.ALREADY_SHOT, ShotOutcome.OUT_OF_BOUNDS):
+            return None
+
+        if active is PlayerId.PLAYER_ONE:
+            self.last_player_shot = coord
+        else:
+            self.last_bot_shot = coord
+
+        play_miss = self.arena_speed_index < 2
+        self._trigger_shot_feedback(record, target_grid, play_miss_sound=play_miss)
+        self.refresh_heatmaps()
+
+        if self.engine.phase is GamePhase.FINISHED:
+            if self.engine.winner is PlayerId.PLAYER_ONE:
+                self.arena_wins[0] += 1
+            elif self.engine.winner is PlayerId.PLAYER_TWO:
+                self.arena_wins[1] += 1
+            self.sound.play("victory")
+        return record
 
     def return_to_menu(self) -> None:
         self.engine.reset()
         self.bot.reset()
         self.screen_mode = ScreenMode.MENU
         self.bot_timer = 0.0
+        self.arena_timer = 0.0
+        self.arena_paused = False
         self.last_player_shot = None
         self.last_bot_shot = None
         self.effects.clear()
+        self.refresh_heatmaps()
         self.sound.play("click")
 
     def place_random_player_fleet(self) -> None:
@@ -303,6 +530,7 @@ class SeaBattleApp:
         self.last_player_shot = None
         self.last_bot_shot = None
         self.effects.clear()
+        self.refresh_heatmaps()
         self.sound.play("place")
         return True
 
@@ -323,6 +551,7 @@ class SeaBattleApp:
 
         self.last_player_shot = coord
         self._trigger_shot_feedback(record, ENEMY_GRID_RECT)
+        self.refresh_heatmaps()
 
         if self.engine.phase is GamePhase.FINISHED:
             self.sound.play("victory")
@@ -344,6 +573,7 @@ class SeaBattleApp:
 
         self.last_bot_shot = coord
         self._trigger_shot_feedback(record, PLAYER_GRID_RECT)
+        self.refresh_heatmaps()
 
         if self.engine.phase is GamePhase.FINISHED:
             self.sound.play("defeat")
@@ -352,11 +582,18 @@ class SeaBattleApp:
             self.bot_timer = self.next_bot_delay(chain=True)
         return record
 
-    def _trigger_shot_feedback(self, record: ShotRecord, grid_rect: pygame.Rect) -> None:
+    def _trigger_shot_feedback(
+        self,
+        record: ShotRecord,
+        grid_rect: pygame.Rect,
+        *,
+        play_miss_sound: bool = True,
+    ) -> None:
         rect = self._cell_rect(grid_rect, record.coord)
         if record.outcome is ShotOutcome.MISS:
             self.effects.spawn_miss(rect.center)
-            self.sound.play("miss")
+            if play_miss_sound:
+                self.sound.play("miss")
         elif record.outcome is ShotOutcome.HIT:
             self.effects.spawn_hit(rect.center, rect)
             self.sound.play("hit")
@@ -401,6 +638,9 @@ class SeaBattleApp:
         if self._menu_play_button.contains(pos):
             self.enter_setup()
             return
+        if self._menu_arena_button.contains(pos):
+            self.enter_arena()
+            return
         if self._menu_quit_button.contains(pos):
             self.running = False
 
@@ -437,13 +677,87 @@ class SeaBattleApp:
             if self._start_button.contains(pos) and not self._start_button.disabled:
                 self.start_battle()
                 return True
-        elif self.engine.phase is GamePhase.FINISHED:
+            return False
+
+        if self._heatmap_button.contains(pos):
+            self.toggle_heatmap()
+            return True
+
+        if self.engine.phase is GamePhase.FINISHED:
             if self._again_button.contains(pos):
                 self.enter_setup()
                 return True
             if self._finish_menu_button.contains(pos):
                 self.return_to_menu()
                 return True
+        return False
+
+    def _handle_arena_button_click(self, pos: tuple[int, int]) -> bool:
+        if self._menu_button.contains(pos):
+            self.return_to_menu()
+            return True
+        if self._mute_button.contains(pos):
+            self.sound.toggle_mute()
+            return True
+        if self._full_button.contains(pos):
+            self.toggle_fullscreen()
+            return True
+
+        if self.engine.phase is GamePhase.SETUP:
+            for difficulty, button in self._arena_bot1_buttons.items():
+                if button.contains(pos):
+                    self.set_arena_bot(1, difficulty)
+                    return True
+            for difficulty, button in self._arena_bot2_buttons.items():
+                if button.contains(pos):
+                    self.set_arena_bot(2, difficulty)
+                    return True
+            if self._arena_shuffle_button.contains(pos):
+                self.shuffle_arena_fleets()
+                self.sound.play("place")
+                return True
+            if self._arena_setup_heat_button.contains(pos):
+                self.toggle_heatmap()
+                return True
+            if self._arena_start_button.contains(pos):
+                self.start_arena_duel()
+                return True
+            for idx, button in enumerate(self._arena_setup_speed_buttons):
+                if button.contains(pos):
+                    self.set_arena_speed(idx)
+                    return True
+            return False
+
+        if self._heatmap_button.contains(pos):
+            self.toggle_heatmap()
+            return True
+
+        if self.engine.phase is GamePhase.PLAYING:
+            if self._arena_pause_button.contains(pos):
+                self.toggle_arena_pause()
+                return True
+            if self._arena_step_button.contains(pos):
+                self.arena_paused = True
+                self.step_arena_shot()
+                return True
+            for idx, button in enumerate(self._arena_play_speed_buttons):
+                if button.contains(pos):
+                    self.set_arena_speed(idx)
+                    return True
+            if self._arena_setup_button.contains(pos):
+                self.enter_arena(reset_score=False)
+                return True
+            return False
+
+        if self._arena_rematch_button.contains(pos):
+            self.rematch_arena()
+            return True
+        if self._arena_change_button.contains(pos):
+            self.enter_arena(reset_score=False)
+            return True
+        if self._arena_finish_menu_button.contains(pos):
+            self.return_to_menu()
+            return True
         return False
 
     def handle_event(self, event: pygame.event.Event) -> None:
@@ -453,9 +767,7 @@ class SeaBattleApp:
 
         if event.type == pygame.VIDEORESIZE:
             if not self.fullscreen:
-                w = max(640, event.w)
-                h = max(400, event.h)
-                self._windowed_size = (w, h)
+                self._windowed_size = (max(640, event.w), max(400, event.h))
                 self.screen = pygame.display.set_mode(self._windowed_size, pygame.RESIZABLE)
             return
 
@@ -467,7 +779,7 @@ class SeaBattleApp:
             if event.key == pygame.K_ESCAPE:
                 if self.fullscreen:
                     self.toggle_fullscreen()
-                elif self.screen_mode is ScreenMode.GAME:
+                elif self.screen_mode in (ScreenMode.GAME, ScreenMode.ARENA):
                     self.return_to_menu()
                 else:
                     self.running = False
@@ -477,6 +789,17 @@ class SeaBattleApp:
                 self.sound.toggle_mute()
             elif event.key == pygame.K_r and self.screen_mode is ScreenMode.GAME and self.engine.phase is GamePhase.SETUP:
                 self.rotate_placement()
+            elif event.key == pygame.K_h:
+                if self.screen_mode is ScreenMode.ARENA or (
+                    self.screen_mode is ScreenMode.GAME and self.engine.phase is not GamePhase.SETUP
+                ):
+                    self.toggle_heatmap()
+            elif event.key == pygame.K_SPACE and self.screen_mode is ScreenMode.ARENA and self.engine.phase is GamePhase.PLAYING:
+                self.toggle_arena_pause()
+            elif event.key in (pygame.K_PLUS, pygame.K_EQUALS) and self.screen_mode is ScreenMode.ARENA:
+                self.set_arena_speed(self.arena_speed_index + 1)
+            elif event.key == pygame.K_MINUS and self.screen_mode is ScreenMode.ARENA:
+                self.set_arena_speed(self.arena_speed_index - 1)
             return
 
         if event.type == pygame.MOUSEBUTTONDOWN:
@@ -489,6 +812,9 @@ class SeaBattleApp:
                 return
             if self.screen_mode is ScreenMode.MENU:
                 self._handle_menu_click(pos)
+                return
+            if self.screen_mode is ScreenMode.ARENA:
+                self._handle_arena_button_click(pos)
                 return
             if self._handle_game_button_click(pos):
                 return
@@ -504,12 +830,21 @@ class SeaBattleApp:
     def _sync_menu_buttons(self) -> list[InkButton]:
         for difficulty, button in self._menu_diff_buttons.items():
             button.active = difficulty is self.difficulty
-        return [*self._menu_diff_buttons.values(), self._menu_play_button, self._menu_quit_button]
+        return [
+            *self._menu_diff_buttons.values(),
+            self._menu_play_button,
+            self._menu_arena_button,
+            self._menu_quit_button,
+        ]
 
-    def _sync_game_buttons(self) -> tuple[list[InkButton], list[InkButton], InkButton, list[InkButton]]:
+    def _sync_utility_buttons(self) -> list[InkButton]:
         self._mute_button.label = "Muted" if self.sound.muted else "Sound"
         self._mute_button.active = self.sound.muted
         self._full_button.label = "Window" if self.fullscreen else "Full"
+        return [self._menu_button, self._mute_button, self._full_button]
+
+    def _sync_game_buttons(self) -> tuple[list[InkButton], list[InkButton], InkButton, list[InkButton], InkButton]:
+        utility_buttons = self._sync_utility_buttons()
         self._rotate_button.direction_icon = self.placement_direction
 
         remaining = self.remaining_to_place()
@@ -520,8 +855,9 @@ class SeaBattleApp:
             button.active = self.selected_length == length and count > 0
 
         self._start_button.disabled = not self.engine.board_for(PlayerId.PLAYER_ONE).is_fleet_complete
+        self._heatmap_button.active = self.show_heatmap
+        self._heatmap_button.label = "Heatmap: ON" if self.show_heatmap else "Bot heatmap [H]"
 
-        utility_buttons = [self._menu_button, self._mute_button, self._full_button]
         setup_buttons = [
             *self._ship_buttons.values(),
             self._rotate_button,
@@ -530,25 +866,99 @@ class SeaBattleApp:
             self._clear_button,
         ]
         finish_buttons = [self._again_button, self._finish_menu_button]
-        return utility_buttons, setup_buttons, self._start_button, finish_buttons
+        return utility_buttons, setup_buttons, self._start_button, finish_buttons, self._heatmap_button
+
+    def _sync_arena_buttons(
+        self,
+    ) -> tuple[list[InkButton], list[InkButton], list[InkButton], list[InkButton], list[InkButton], list[InkButton]]:
+        utility_buttons = self._sync_utility_buttons()
+        for difficulty, button in self._arena_bot1_buttons.items():
+            button.active = difficulty is self.arena_diff_one
+        for difficulty, button in self._arena_bot2_buttons.items():
+            button.active = difficulty is self.arena_diff_two
+
+        self._arena_setup_heat_button.active = self.show_heatmap
+        self._arena_setup_heat_button.label = "Heatmap: ON" if self.show_heatmap else "Heatmap [H]"
+        self._heatmap_button.active = self.show_heatmap
+        self._heatmap_button.label = "Heatmap: ON" if self.show_heatmap else "Bot heatmap [H]"
+        self._arena_pause_button.label = "Resume" if self.arena_paused else "Pause"
+        self._arena_pause_button.active = self.arena_paused
+
+        for idx, button in enumerate(self._arena_setup_speed_buttons):
+            button.active = idx == self.arena_speed_index
+        for idx, button in enumerate(self._arena_play_speed_buttons):
+            button.active = idx == self.arena_speed_index
+
+        setup_left = [
+            *self._arena_bot1_buttons.values(),
+            self._arena_shuffle_button,
+            self._arena_setup_heat_button,
+        ]
+        setup_right = [
+            *self._arena_bot2_buttons.values(),
+            self._arena_start_button,
+            *self._arena_setup_speed_buttons,
+        ]
+        play_left = [self._heatmap_button]
+        play_right = [
+            self._arena_pause_button,
+            self._arena_step_button,
+            *self._arena_play_speed_buttons,
+            self._arena_setup_button,
+        ]
+        finish_right = [
+            self._arena_rematch_button,
+            self._arena_change_button,
+            self._arena_finish_menu_button,
+        ]
+        return utility_buttons, setup_left, setup_right, play_left, play_right, finish_right
 
     def update(self, dt: float) -> None:
         self.effects.update(dt)
-        if (
-            self.screen_mode is ScreenMode.GAME
-            and self.engine.phase is GamePhase.PLAYING
-            and self.engine.current_turn is PlayerId.PLAYER_TWO
-        ):
-            self.bot_timer -= dt
-            if self.bot_timer <= 0.0:
-                self.execute_bot_shot()
+        if self.screen_mode is ScreenMode.GAME:
+            if self.engine.phase is GamePhase.PLAYING and self.engine.current_turn is PlayerId.PLAYER_TWO:
+                self.bot_timer -= dt
+                if self.bot_timer <= 0.0:
+                    self.execute_bot_shot()
+        elif self.screen_mode is ScreenMode.ARENA:
+            if self.engine.phase is GamePhase.PLAYING and not self.arena_paused:
+                self.arena_timer -= dt
+                delay = ARENA_SPEEDS[self.arena_speed_index][1]
+                shots_this_frame = 0
+                while self.arena_timer <= 0.0 and self.engine.phase is GamePhase.PLAYING and shots_this_frame < 4:
+                    self.step_arena_shot()
+                    self.arena_timer += delay
+                    shots_this_frame += 1
 
     def render(self) -> None:
         if self.screen_mode is ScreenMode.MENU:
             self.renderer.draw_menu(self.canvas, self.mouse_pos, self._sync_menu_buttons())
             shake_x, shake_y = (0, 0)
+        elif self.screen_mode is ScreenMode.ARENA:
+            utility, setup_left, setup_right, play_left, play_right, finish_right = self._sync_arena_buttons()
+            self.renderer.draw_arena(
+                surface=self.canvas,
+                engine=self.engine,
+                diff_one=self.arena_diff_one,
+                diff_two=self.arena_diff_two,
+                arena_wins=self.arena_wins,
+                arena_paused=self.arena_paused,
+                effects=self.effects,
+                mouse_pos=self.mouse_pos,
+                utility_buttons=utility,
+                setup_left_buttons=setup_left,
+                setup_right_buttons=setup_right,
+                play_left_buttons=play_left,
+                play_right_buttons=play_right,
+                finish_right_buttons=finish_right,
+                bot_one_heatmap=self._heatmap_cache[PlayerId.PLAYER_ONE] if self.show_heatmap else None,
+                bot_two_heatmap=self._heatmap_cache[PlayerId.PLAYER_TWO] if self.show_heatmap else None,
+                last_bot_one_shot=self.last_player_shot,
+                last_bot_two_shot=self.last_bot_shot,
+            )
+            shake_x, shake_y = self.effects.shake_offset()
         else:
-            utility_buttons, setup_buttons, start_button, finish_buttons = self._sync_game_buttons()
+            utility, setup_buttons, start_button, finish_buttons, heatmap_button = self._sync_game_buttons()
             player_hover = self.coord_from_pixel(PLAYER_GRID_RECT, self.mouse_pos)
             enemy_hover = self.coord_from_pixel(ENEMY_GRID_RECT, self.mouse_pos)
             bot_thinking = (
@@ -561,10 +971,12 @@ class SeaBattleApp:
                 difficulty=self.difficulty,
                 effects=self.effects,
                 mouse_pos=self.mouse_pos,
-                utility_buttons=utility_buttons,
+                utility_buttons=utility,
                 setup_buttons=setup_buttons,
                 start_button=start_button,
                 finish_buttons=finish_buttons,
+                heatmap_button=heatmap_button,
+                heatmap=self._heatmap_cache[PlayerId.PLAYER_TWO] if self.show_heatmap else None,
                 selected_length=self.selected_length,
                 placement_direction=self.placement_direction,
                 player_hover=player_hover,

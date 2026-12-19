@@ -178,3 +178,80 @@ def test_ui_resize_fullscreen_and_finish_flow(headless_app: SeaBattleApp) -> Non
     app.return_to_menu()
     assert app.screen_mode is ScreenMode.MENU
     app.render()
+
+
+def test_ui_heatmap_toggle_and_render(headless_app: SeaBattleApp) -> None:
+    app = headless_app
+    app.set_difficulty(BotDifficulty.HARD)
+    app.enter_setup()
+    app.place_smart_player_fleet()
+    assert app.start_battle()
+    assert not app.show_heatmap
+    assert app.current_bot_heatmap() is None
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
+    assert app.show_heatmap
+
+    heatmap = app.current_bot_heatmap()
+    assert heatmap is not None
+    assert len(heatmap) == 10 and all(len(row) == 10 for row in heatmap)
+    assert any(val > 0.0 for row in heatmap for val in row)
+    app.render()
+
+    player_board = app.engine.board_for(PlayerId.PLAYER_ONE)
+    ship_cell = next(s.cells[0] for s in player_board.ships if s.length >= 2)
+    player_board.receive_shot(ship_cell)
+    app.refresh_heatmaps()
+    updated = app.current_bot_heatmap()
+    assert updated is not None
+    assert updated[ship_cell.row][ship_cell.col] == 0.0
+    app.render()
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
+    assert not app.show_heatmap
+    assert app.current_bot_heatmap() is None
+
+
+def test_ui_arena_mode_duel_controls_and_heatmaps(headless_app: SeaBattleApp) -> None:
+    app = headless_app
+    app.enter_arena()
+    assert app.screen_mode is ScreenMode.ARENA
+    assert app.engine.phase is GamePhase.SETUP
+    assert app.arena_diff_one is BotDifficulty.CLASSIC_V1
+    assert app.arena_diff_two is BotDifficulty.HARD
+    app.render()
+
+    assert app.set_arena_bot(1, BotDifficulty.MEDIUM)
+    assert app.arena_diff_one is BotDifficulty.MEDIUM
+    assert app.set_arena_bot(1, BotDifficulty.CLASSIC_V1)
+    assert app.start_arena_duel()
+    assert app.engine.phase is GamePhase.PLAYING
+    assert not app.set_arena_bot(1, BotDifficulty.EASY)
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
+    assert app.arena_paused
+    stepped = app.step_arena_shot()
+    assert stepped is not None
+    assert app.engine.turn_count == 1
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_h))
+    assert app.show_heatmap
+    app.render()
+
+    app.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE))
+    assert not app.arena_paused
+    app.set_arena_speed(3)
+
+    for _ in range(120):
+        if app.engine.phase is GamePhase.FINISHED:
+            break
+        app.update(0.05)
+
+    assert app.engine.phase is GamePhase.FINISHED
+    assert sum(app.arena_wins) == 1
+    app.render()
+
+    app.rematch_arena()
+    assert app.engine.phase is GamePhase.PLAYING
+    assert sum(app.arena_wins) == 1
+    app.render()

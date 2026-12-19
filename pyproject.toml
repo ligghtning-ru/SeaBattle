@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "seabattle"
+version = "2.0.0"
+description = "Tactical SeaBattle game with probabilistic AI and live heatmap visualization"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pygame-ce>=2.5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["seabattle*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
